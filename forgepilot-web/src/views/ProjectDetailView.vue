@@ -224,13 +224,18 @@
       </template>
     </el-dialog>
 
-    <el-dialog v-model="showReq" title="新建需求" width="520px">
-      <el-form label-width="88px">
+    <el-drawer
+      v-model="showReq"
+      title="新建需求"
+      direction="rtl"
+      size="46vw"
+      append-to-body
+      class="fp-create-drawer"
+    >
+      <p class="hint">在当前项目下提出需求。仓库、分支和编码工具沿用场景预配置。</p>
+      <el-form class="fp-create-form" label-width="88px">
         <el-form-item label="标题" required>
-          <el-input v-model="reqForm.title" />
-        </el-form-item>
-        <el-form-item label="描述">
-          <el-input v-model="reqForm.description" type="textarea" :rows="5" />
+          <el-input v-model="reqForm.title" maxlength="256" />
         </el-form-item>
         <el-form-item label="优先级">
           <el-select v-model="reqForm.priority" style="width: 100%">
@@ -239,12 +244,20 @@
             <el-option label="低" value="LOW" />
           </el-select>
         </el-form-item>
+        <el-form-item label="描述" class="fp-create-form__desc">
+          <el-input
+            v-model="reqForm.description"
+            type="textarea"
+            resize="none"
+            placeholder="用自然语言说明目标和范围即可"
+          />
+        </el-form-item>
       </el-form>
       <template #footer>
         <el-button @click="showReq = false">取消</el-button>
         <el-button type="primary" :loading="saving" @click="addRequirement">创建</el-button>
       </template>
-    </el-dialog>
+    </el-drawer>
   </div>
   <el-empty v-else-if="showEmpty" description="没有这个项目或无权查看">
     <el-button @click="backToProjects">返回项目列表</el-button>

@@ -209,9 +209,16 @@
       </el-table>
     </el-card>
 
-    <el-dialog v-model="showCreate" title="提出需求" width="560px">
+    <el-drawer
+      v-model="showCreate"
+      title="提出需求"
+      direction="rtl"
+      size="46vw"
+      append-to-body
+      class="fp-create-drawer"
+    >
       <p class="hint">项目和场景会沿用预配置，不必再选工具、模型或仓库。只需填写标题和描述。</p>
-      <el-form label-width="88px">
+      <el-form class="fp-create-form" label-width="88px">
         <el-form-item label="项目" required>
           <el-select v-model="createForm.projectId" style="width: 100%" @change="onProjectChange">
             <el-option v-for="item in projects" :key="item.id" :label="item.name" :value="item.id" />
@@ -225,15 +232,20 @@
         <el-form-item label="标题" required>
           <el-input v-model="createForm.title" maxlength="256" />
         </el-form-item>
-        <el-form-item label="描述">
-          <el-input v-model="createForm.description" type="textarea" :rows="6" placeholder="用自然语言说明目标和范围即可" />
+        <el-form-item label="描述" class="fp-create-form__desc">
+          <el-input
+            v-model="createForm.description"
+            type="textarea"
+            resize="none"
+            placeholder="用自然语言说明目标和范围即可"
+          />
         </el-form-item>
       </el-form>
       <template #footer>
         <el-button @click="showCreate = false">取消</el-button>
         <el-button type="primary" :loading="creating" @click="startRequirement">开始</el-button>
       </template>
-    </el-dialog>
+    </el-drawer>
   </div>
 </template>
 
