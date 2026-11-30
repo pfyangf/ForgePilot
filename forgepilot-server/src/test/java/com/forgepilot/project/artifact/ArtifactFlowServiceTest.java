@@ -40,11 +40,15 @@ import com.forgepilot.system.activity.ActivityLogRecorder;
 import com.forgepilot.system.auth.AuthUser;
 import com.forgepilot.system.service.AiDraftService;
 import com.forgepilot.system.service.AiDraftService.DraftView;
+import com.forgepilot.system.service.GuidanceService;
+import com.forgepilot.system.service.GuidanceService.EffectiveItem;
 import com.forgepilot.system.web.GenerateDraftRequest;
 import java.util.List;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
 import org.mockito.stubbing.Answer;
+import org.springframework.http.HttpStatus;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.SimpleTransactionStatus;
 import org.springframework.web.server.ResponseStatusException;
@@ -67,6 +71,7 @@ class ArtifactFlowServiceTest {
     private final TaskSessionService taskSessionService = mock(TaskSessionService.class);
     private final AiDraftService aiDraftService = mock(AiDraftService.class);
     private final SceneConfigService sceneConfigService = mock(SceneConfigService.class);
+    private final GuidanceService guidanceService = mock(GuidanceService.class);
     private final ActivityLogRecorder recorder = mock(ActivityLogRecorder.class);
     private final PlatformTransactionManager tx = mock(PlatformTransactionManager.class);
 
@@ -92,12 +97,14 @@ class ArtifactFlowServiceTest {
                 taskSessionService,
                 aiDraftService,
                 sceneConfigService,
+                guidanceService,
                 recorder,
                 tx);
         user = new AuthUser("u1", "demo_admin", "管理员", "t1", List.of("TENANT_ADMIN"), List.of());
         requirement = requirement("待分析", "FEATURE");
         project = new Project();
         project.setId(PROJECT);
+        project.setTenantId("t1");
         project.setName("演示");
         project.setDefaultAgentProfileId("tool-1");
         project.setDefaultModelProviderId("prov-1");
@@ -105,6 +112,10 @@ class ArtifactFlowServiceTest {
         when(requirementService.requireVisible(eq(user), eq(REQ))).thenReturn(requirement);
         when(requirementMapper.selectById(REQ)).thenAnswer(inv -> requirement);
         when(projectAccess.requireProjectMember(eq(user), eq(PROJECT))).thenReturn(project);
+        when(guidanceService.applicableConventions("t1", PROJECT))
+                .thenReturn(List.of(
+                        new EffectiveItem("PLATFORM", "提交说明", "平台要求写明动机", "g1"),
+                        new EffectiveItem("TENANT", "提交说明", "公司要求带工单号", "g2")));
         when(sceneConfigService.requireEnabled(eq(project), any())).thenReturn(scene());
         when(requirementService.get(eq(user), eq(REQ))).thenAnswer(inv -> detail());
         when(lifecycleService.bundle(REQ)).thenReturn(bundle());
@@ -134,6 +145,66 @@ class ArtifactFlowServiceTest {
         verify(taskService, never()).create(any(), any(), any());
         assertThat(result.notices()).anyMatch(item -> item.contains("设计文档"));
         assertThat(result.board().currentArtifactKey()).isEqualTo("DESIGN");
+    }
+
+    @Test
+    void confirmRequirementFallsBackToStructuredDesignWithConventions() {
+        when(requirementService.confirmAnalysis(eq(user), eq(REQ), any(ConfirmAnalysisRequest.class)))
+                .thenAnswer(advance("待需求评审"));
+        when(lifecycleService.reviewRequirement(eq(user), eq(REQ), any(ReviewDecisionRequest.class)))
+                .thenAnswer(advance("设计中"));
+        when(aiDraftService.generate(eq(user), any(GenerateDraftRequest.class)))
+                .thenThrow(new ResponseStatusException(HttpStatus.BAD_GATEWAY, "模型接口返回 HTTP 401：Invalid API key"));
+        ArgumentCaptor<SaveDocumentRequest> captor = ArgumentCaptor.forClass(SaveDocumentRequest.class);
+        when(lifecycleService.saveDesignDocument(eq(user), eq(REQ), captor.capture()))
+                .thenAnswer(inv -> document(captor.getValue().body()));
+
+        requirement.setDescription("增加一个输入框输入一个数字 输入完展示到这个数字的乘法表");
+        var result = service.confirm(
+                user,
+                REQ,
+                "REQUIREMENT",
+                new ConfirmArtifactRequest("需求说明", requirement.getDescription(), null, List.of("实现页面"), null, null, null));
+
+        String body = captor.getValue().body();
+        assertThat(body)
+                .contains("背景与目标")
+                .contains("功能说明与页面结构")
+                .contains("交互说明")
+                .contains("技术方案")
+                .contains("数据与校验")
+                .contains("规范与约束")
+                .contains("验收标准")
+                .contains("本地")
+                .contains("平台要求写明动机")
+                .contains("公司要求带工单号")
+                .contains("HTTP 401")
+                .contains("增加一个输入框输入一个数字")
+                .doesNotContain("web 不直接访问支付库")
+                .doesNotContain("按需求说明实现，确认后由平台按已绑定的工具和仓库自动开工");
+        assertThat(result.notices()).anyMatch(item -> item.contains("HTTP 401") && item.contains("本地草稿"));
+    }
+
+    @Test
+    void fallbackDesignIncludesConventionsAndIsNotAMereEcho() {
+        Requirement req = requirement("设计中", "FEATURE");
+        req.setTitle("九九乘法表改造");
+        req.setDescription("增加一个输入框输入一个数字 输入完展示到这个数字的乘法表");
+        String body = ArtifactFlowService.fallbackDesign(
+                req,
+                req.getDescription(),
+                List.of(
+                        new EffectiveItem("PLATFORM", "提交说明", "平台要求写明动机", "g1"),
+                        new EffectiveItem("TENANT", "提交说明", "公司要求带工单号", "g2")),
+                "模型接口没有返回可用文本");
+        assertThat(body)
+                .contains("## 规范与约束")
+                .contains("平台要求写明动机")
+                .contains("公司要求带工单号")
+                .contains("## 验收标准")
+                .contains("本地整理的草稿")
+                .doesNotContain("web 不直接访问支付库");
+        assertThat(body.length()).isGreaterThan(req.getDescription().length() * 3);
     }
 
     @Test

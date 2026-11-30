@@ -14,14 +14,19 @@ import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Component;
 import org.springframework.web.server.ResponseStatusException;
 
 @Component
 public class HttpModelProvider implements ModelProviderPort {
+
+    private static final Logger log = LoggerFactory.getLogger(HttpModelProvider.class);
 
     private final ModelProviderMapper modelProviderMapper;
     private final IntegrationSecretMapper integrationSecretMapper;
@@ -35,7 +40,10 @@ public class HttpModelProvider implements ModelProviderPort {
         this.modelProviderMapper = modelProviderMapper;
         this.integrationSecretMapper = integrationSecretMapper;
         this.objectMapper = objectMapper;
-        this.httpClient = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(10)).build();
+        this.httpClient = HttpClient.newBuilder()
+                .version(HttpClient.Version.HTTP_1_1)
+                .connectTimeout(Duration.ofSeconds(10))
+                .build();
     }
 
     @Override
@@ -71,7 +79,10 @@ public class HttpModelProvider implements ModelProviderPort {
         if (secret == null || secret.getCiphertext() == null || secret.getCiphertext().length == 0) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "未配置 API Key，无法生成");
         }
-        String apiKey = new String(secret.getCiphertext(), StandardCharsets.UTF_8);
+        String apiKey = normalizeApiKey(new String(secret.getCiphertext(), StandardCharsets.UTF_8));
+        if (apiKey.isEmpty()) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "未配置 API Key，无法生成");
+        }
         String modelId = request.modelId();
         if (modelId == null || modelId.isBlank()) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "未配置模型，无法生成");
@@ -100,32 +111,43 @@ public class HttpModelProvider implements ModelProviderPort {
         Map<String, Object> body;
         if (wire == UpstreamWireApi.RESPONSES) {
             path = root + "/responses";
-            body = Map.of("model", modelId, "input", prompt);
+            Map<String, Object> responses = new LinkedHashMap<>();
+            responses.put("model", modelId);
+            responses.put("input", prompt);
+            responses.put("max_output_tokens", 8192);
+            body = responses;
         } else {
             path = root + "/chat/completions";
-            body = Map.of(
-                    "model",
-                    modelId,
-                    "messages",
-                    List.of(Map.of("role", "user", "content", prompt)),
-                    "temperature",
-                    0.3);
+            Map<String, Object> chat = new LinkedHashMap<>();
+            chat.put("model", modelId);
+            chat.put("messages", List.of(Map.of("role", "user", "content", prompt)));
+            chat.put("temperature", 0.3);
+            chat.put("max_tokens", 8192);
+            body = chat;
         }
         HttpRequest httpRequest = HttpRequest.newBuilder(URI.create(path))
                 .header("Authorization", "Bearer " + apiKey)
                 .header("Content-Type", "application/json")
-                .timeout(Duration.ofSeconds(60))
+                .timeout(Duration.ofSeconds(90))
                 .POST(HttpRequest.BodyPublishers.ofString(objectMapper.writeValueAsString(body)))
                 .build();
         HttpResponse<String> response = httpClient.send(httpRequest, HttpResponse.BodyHandlers.ofString());
         String payload = response.body() == null ? "" : response.body();
         if (response.statusCode() < 200 || response.statusCode() >= 300) {
+            String detail = truncate(strip(payload, apiKey));
+            log.warn(
+                    "模型接口失败 target={} http={} detail={}",
+                    UpstreamCallErrors.describeTarget(root),
+                    response.statusCode(),
+                    detail);
             throw new ResponseStatusException(
-                    HttpStatus.BAD_GATEWAY, "模型接口返回 HTTP " + response.statusCode() + "：" + truncate(strip(payload, apiKey)));
+                    HttpStatus.BAD_GATEWAY, "模型接口返回 HTTP " + response.statusCode() + "：" + detail);
         }
         String text = extractText(payload);
         if (text == null || text.isBlank()) {
-            throw new ResponseStatusException(HttpStatus.BAD_GATEWAY, "模型接口没有返回可用文本");
+            String shape = summarizeShape(payload, apiKey);
+            log.warn("模型接口没有返回可用文本 target={} {}", UpstreamCallErrors.describeTarget(root), shape);
+            throw new ResponseStatusException(HttpStatus.BAD_GATEWAY, "模型接口没有返回可用文本" + shape);
         }
         return text.trim();
     }
@@ -136,40 +158,138 @@ public class HttpModelProvider implements ModelProviderPort {
         }
         ObjectMapper mapper = new ObjectMapper();
         JsonNode root = mapper.readTree(payload);
-        if (root.hasNonNull("output_text")) {
-            return root.get("output_text").asText("");
+        String outputText = textOf(root.get("output_text"));
+        if (!outputText.isBlank()) {
+            return outputText;
         }
         JsonNode choices = root.path("choices");
         if (choices.isArray() && !choices.isEmpty()) {
-            JsonNode message = choices.get(0).path("message");
-            if (message.hasNonNull("content")) {
-                return message.get("content").asText("");
+            JsonNode first = choices.get(0);
+            String fromMessage = textOf(first.path("message").get("content"));
+            if (fromMessage.isBlank()) {
+                fromMessage = textOf(first.path("message").get("text"));
             }
-            if (choices.get(0).hasNonNull("text")) {
-                return choices.get(0).get("text").asText("");
+            if (!fromMessage.isBlank()) {
+                return fromMessage;
+            }
+            String fromChoice = textOf(first.get("text"));
+            if (!fromChoice.isBlank()) {
+                return fromChoice;
             }
         }
-        JsonNode output = root.path("output");
-        if (output.isArray()) {
+        String fromOutput = textFromOutput(root.path("output"));
+        if (!fromOutput.isBlank()) {
+            return fromOutput;
+        }
+        return "";
+    }
+
+    private static String textFromOutput(JsonNode output) {
+        if (output == null || output.isMissingNode() || output.isNull()) {
+            return "";
+        }
+        if (!output.isArray()) {
+            return textOf(output);
+        }
+        StringBuilder text = new StringBuilder();
+        for (JsonNode item : output) {
+            String piece = textOf(item.get("content"));
+            if (piece.isBlank()) {
+                piece = textOf(item.get("text"));
+            }
+            if (!piece.isBlank()) {
+                if (!text.isEmpty()) {
+                    text.append("\n");
+                }
+                text.append(piece);
+            }
+        }
+        return text.toString();
+    }
+
+    private static String textOf(JsonNode node) {
+        if (node == null || node.isNull() || node.isMissingNode()) {
+            return "";
+        }
+        if (node.isTextual()) {
+            return node.asText("");
+        }
+        if (node.isNumber() || node.isBoolean()) {
+            return node.asText("");
+        }
+        if (node.isArray()) {
             StringBuilder text = new StringBuilder();
-            for (JsonNode item : output) {
-                JsonNode content = item.path("content");
-                if (content.isArray()) {
-                    for (JsonNode part : content) {
-                        if (part.hasNonNull("text")) {
-                            if (!text.isEmpty()) {
-                                text.append("\n");
-                            }
-                            text.append(part.get("text").asText(""));
-                        }
+            for (JsonNode part : node) {
+                String piece = part.isTextual() ? part.asText("") : textOf(part.get("text"));
+                if (piece.isBlank() && part.has("output_text")) {
+                    piece = textOf(part.get("output_text"));
+                }
+                if (piece.isBlank() && part.has("content")) {
+                    piece = textOf(part.get("content"));
+                }
+                if (!piece.isBlank()) {
+                    if (!text.isEmpty()) {
+                        text.append("\n");
                     }
+                    text.append(piece);
                 }
             }
-            if (!text.isEmpty()) {
-                return text.toString();
+            return text.toString();
+        }
+        if (node.isObject()) {
+            if (node.has("text")) {
+                return textOf(node.get("text"));
+            }
+            if (node.has("output_text")) {
+                return textOf(node.get("output_text"));
+            }
+            if (node.has("content")) {
+                return textOf(node.get("content"));
             }
         }
         return "";
+    }
+
+    public static String normalizeApiKey(String apiKey) {
+        if (apiKey == null) {
+            return "";
+        }
+        String trimmed = apiKey.strip();
+        if (!trimmed.isEmpty() && trimmed.charAt(0) == '\uFEFF') {
+            trimmed = trimmed.substring(1).strip();
+        }
+        return trimmed;
+    }
+
+    static String summarizeShape(String payload, String apiKey) {
+        String sanitized = truncate(strip(payload, apiKey));
+        if (sanitized == null || sanitized.isBlank()) {
+            return "（响应为空）";
+        }
+        try {
+            JsonNode root = new ObjectMapper().readTree(payload);
+            StringBuilder shape = new StringBuilder("（");
+            if (root.has("status")) {
+                shape.append("status=").append(root.get("status").asText("")).append(" ");
+            }
+            if (root.has("error")) {
+                shape.append("error=").append(truncate(strip(root.get("error").toString(), apiKey))).append(" ");
+            }
+            var names = root.fieldNames();
+            shape.append("keys=");
+            boolean first = true;
+            while (names.hasNext()) {
+                if (!first) {
+                    shape.append(",");
+                }
+                shape.append(names.next());
+                first = false;
+            }
+            shape.append("）");
+            return shape.toString();
+        } catch (Exception ex) {
+            return "（响应无法解析为 JSON：" + sanitized + "）";
+        }
     }
 
     private static String strip(String body, String apiKey) {

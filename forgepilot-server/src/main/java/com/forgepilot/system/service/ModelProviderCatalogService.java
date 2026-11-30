@@ -1,5 +1,6 @@
 package com.forgepilot.system.service;
 
+import com.forgepilot.system.adapter.HttpModelProvider;
 import com.forgepilot.system.adapter.UpstreamCallErrors;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -211,7 +212,7 @@ public class ModelProviderCatalogService {
         if (secret == null || secret.getCiphertext() == null || secret.getCiphertext().length == 0) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "未配置 API Key，无法做接口测试");
         }
-        String apiKey = new String(secret.getCiphertext(), StandardCharsets.UTF_8);
+        String apiKey = HttpModelProvider.normalizeApiKey(new String(secret.getCiphertext(), StandardCharsets.UTF_8));
         List<ModelCode> models = readModels(provider);
         String chosen = blankToNull(modelCode);
         if (chosen == null && !models.isEmpty()) {

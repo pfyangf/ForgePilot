@@ -18,6 +18,7 @@ import com.forgepilot.project.persistence.ReviewMapper;
 import com.forgepilot.project.service.ProjectAccess;
 import com.forgepilot.system.auth.AuthUser;
 import com.forgepilot.system.port.ModelProviderPort;
+import com.forgepilot.system.service.GuidanceService.EffectiveItem;
 import com.forgepilot.system.port.ModelProviderPort.PlatformModelRequest;
 import com.forgepilot.system.web.GenerateDraftRequest;
 import java.util.List;
@@ -38,6 +39,7 @@ public class AiDraftService {
     private final DefectMapper defectMapper;
     private final CodingTaskMapper codingTaskMapper;
     private final ModelProviderPort modelProviderPort;
+    private final GuidanceService guidanceService;
 
     public AiDraftService(
             ProjectAccess projectAccess,
@@ -48,7 +50,8 @@ public class AiDraftService {
             ReviewMapper reviewMapper,
             DefectMapper defectMapper,
             CodingTaskMapper codingTaskMapper,
-            ModelProviderPort modelProviderPort) {
+            ModelProviderPort modelProviderPort,
+            GuidanceService guidanceService) {
         this.projectAccess = projectAccess;
         this.projectMapper = projectMapper;
         this.requirementMapper = requirementMapper;
@@ -58,6 +61,7 @@ public class AiDraftService {
         this.defectMapper = defectMapper;
         this.codingTaskMapper = codingTaskMapper;
         this.modelProviderPort = modelProviderPort;
+        this.guidanceService = guidanceService;
     }
 
     public DraftView generate(AuthUser user, GenerateDraftRequest request) {
@@ -131,7 +135,7 @@ public class AiDraftService {
         prompt.append(switch (scene) {
             case "REQUIREMENT_ANALYSIS" -> "根据需求正文写出需求分析草稿，包含背景、目标、范围、关键约束和待确认问题。";
             case "REQUIREMENT_REVIEW" -> "根据需求正文和分析稿写出需求评审意见，先给结论（建议通过 / 建议修改），再列要点。";
-            case "DESIGN_REWRITE" -> "根据需求、分析稿和已有设计（如有）重写一份页面/交互设计说明，结构清楚、可直接保存为设计文档。";
+            case "DESIGN_REWRITE" -> "根据需求、分析稿、适用规约和已有设计（如有）重写一份可直接确认的设计文档。必须使用简体中文，并包含这些章节：背景与目标、功能说明与页面结构、交互说明、技术方案、数据与校验、规范与约束、验收标准。「规范与约束」必须写入上下文中的适用规约（平台/租户/当前项目），并补充与本需求相关的界面、代码和测试规范。不要只重复需求原文，不要编造仓库名或分支名，不要把其他项目的约束搬过来。";
             case "DESIGN_REVIEW" -> "根据设计文档写出设计评审意见，先给结论，再列与需求或实现风险相关的要点。";
             case "TASK_BRIEF" -> "根据需求、分析、设计和任务标题写出任务说明：目标、实现要点、验收对照。不要编造仓库或分支名。";
             case "CODE_REVIEW" -> "根据任务说明、交付说明和已有证据写出代码审核意见：验证是否通过、变更是否对齐任务，最后给出建议结论（可通过 / 要求修改）。审核通过不会自动合并。";
@@ -146,6 +150,7 @@ public class AiDraftService {
 
     private void appendContext(StringBuilder prompt, Context context) {
         prompt.append("项目：").append(context.project.getName()).append("\n");
+        appendConventions(prompt, context.project);
         if (context.requirement != null) {
             Requirement requirement = context.requirement;
             prompt.append("需求编号：")
@@ -248,7 +253,30 @@ public class AiDraftService {
         body.append(title).append("：\n").append(value.trim());
     }
 
+    private void appendConventions(StringBuilder prompt, Project project) {
+        if (project == null || guidanceService == null) {
+            return;
+        }
+        List<EffectiveItem> items =
+                guidanceService.applicableConventions(project.getTenantId(), project.getId());
+        if (items == null || items.isEmpty()) {
+            return;
+        }
+        StringBuilder body = new StringBuilder();
+        for (EffectiveItem item : items) {
+            body.append("- [")
+                    .append(blankToDash(item.scope()))
+                    .append("] ")
+                    .append(blankToDash(item.title()))
+                    .append("：")
+                    .append(item.body() == null ? "" : item.body().trim())
+                    .append("\n");
+        }
+        appendBlock(prompt, "适用规约（必须写入「规范与约束」，仅限当前项目合成结果）", body.toString());
+    }
+
     private static void appendBlock(StringBuilder prompt, String title, String body) {
+
         if (body == null || body.isBlank()) {
             return;
         }

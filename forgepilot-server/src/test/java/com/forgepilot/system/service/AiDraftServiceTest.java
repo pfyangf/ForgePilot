@@ -19,6 +19,7 @@ import com.forgepilot.project.persistence.ReviewMapper;
 import com.forgepilot.project.service.ProjectAccess;
 import com.forgepilot.system.auth.AuthUser;
 import com.forgepilot.system.port.ModelProviderPort;
+import com.forgepilot.system.service.GuidanceService.EffectiveItem;
 import com.forgepilot.system.port.ModelProviderPort.PlatformModelRequest;
 import com.forgepilot.system.web.GenerateDraftRequest;
 import java.util.List;
@@ -38,6 +39,7 @@ class AiDraftServiceTest {
     private final DefectMapper defectMapper = mock(DefectMapper.class);
     private final CodingTaskMapper codingTaskMapper = mock(CodingTaskMapper.class);
     private final ModelProviderPort modelProviderPort = mock(ModelProviderPort.class);
+    private final GuidanceService guidanceService = mock(GuidanceService.class);
     private AiDraftService service;
 
     @BeforeEach
@@ -51,13 +53,19 @@ class AiDraftServiceTest {
                 reviewMapper,
                 defectMapper,
                 codingTaskMapper,
-                modelProviderPort);
+                modelProviderPort,
+                guidanceService);
         Project project = new Project();
         project.setId("p1");
+        project.setTenantId("tenant");
         project.setName("示例项目");
         project.setDefaultModelProviderId("prov");
         project.setDefaultModelId("gpt-5");
         when(projectMapper.selectById("p1")).thenReturn(project);
+        when(guidanceService.applicableConventions("tenant", "p1"))
+                .thenReturn(List.of(
+                        new EffectiveItem("PLATFORM", "提交说明", "平台要求写明动机", "g1"),
+                        new EffectiveItem("TENANT", "提交说明", "公司要求带工单号", "g2")));
         Requirement requirement = new Requirement();
         requirement.setId("r1");
         requirement.setProjectId("p1");
@@ -83,6 +91,32 @@ class AiDraftServiceTest {
         assertThat(captor.getValue().providerId()).isEqualTo("prov");
         assertThat(captor.getValue().modelId()).isEqualTo("gpt-5");
         assertThat(captor.getValue().prompt()).contains("REQ-PAY-1").contains("写出验收清单");
+        assertThat(captor.getValue().prompt()).contains("平台要求写明动机").contains("公司要求带工单号");
+        assertThat(captor.getValue().prompt()).doesNotContain("web 不直接访问支付库");
+    }
+
+    @Test
+    void designPromptAsksForCompleteSectionsAndConventions() {
+        when(modelProviderPort.complete(any())).thenReturn("完整设计文档");
+        var draft = service.generate(
+                user(),
+                new GenerateDraftRequest("DESIGN_REWRITE", "p1", "r1", null, null, "请写设计", null, null));
+        assertThat(draft.text()).isEqualTo("完整设计文档");
+        ArgumentCaptor<PlatformModelRequest> captor = ArgumentCaptor.forClass(PlatformModelRequest.class);
+        verify(modelProviderPort).complete(captor.capture());
+        String prompt = captor.getValue().prompt();
+        assertThat(prompt)
+                .contains("背景与目标")
+                .contains("功能说明与页面结构")
+                .contains("交互说明")
+                .contains("技术方案")
+                .contains("数据与校验")
+                .contains("规范与约束")
+                .contains("验收标准")
+                .contains("适用规约")
+                .contains("平台要求写明动机")
+                .contains("公司要求带工单号")
+                .doesNotContain("web 不直接访问支付库");
     }
 
     @Test

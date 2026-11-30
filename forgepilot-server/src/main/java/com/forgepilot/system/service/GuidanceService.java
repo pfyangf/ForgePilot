@@ -133,6 +133,20 @@ public class GuidanceService {
                         .toList());
     }
 
+    /**
+     * 当前项目可写入设计/需求草稿的规约：平台 + 本租户 + 本项目。
+     * 不包含其他项目的项目层条目。
+     */
+    public List<EffectiveItem> applicableConventions(String tenantId, String projectId) {
+        if (tenantId == null || tenantId.isBlank() || projectId == null || projectId.isBlank()) {
+            return List.of();
+        }
+        List<GuidanceItem> items = loadForComposition(tenantId, projectId);
+        return ConventionComposer.forDraft(toComposerItems(items)).stream()
+                .map(c -> new EffectiveItem(c.scope(), c.title(), c.body(), findId(items, c)))
+                .toList();
+    }
+
     @Transactional
     public CompositionSnapshotView snapshotForProject(AuthUser user, String projectId) {
         EffectiveConventions effective = composeForProject(user, projectId);
@@ -340,6 +354,7 @@ public class GuidanceService {
                         i.getScope(),
                         i.getTitle(),
                         i.getBody() == null ? "" : i.getBody(),
+                        i.getKind(),
                         Boolean.TRUE.equals(i.getEnabled()),
                         Boolean.TRUE.equals(i.getIncludeInAgent())))
                 .toList();

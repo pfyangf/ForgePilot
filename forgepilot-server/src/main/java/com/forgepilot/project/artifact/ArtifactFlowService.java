@@ -42,7 +42,11 @@ import com.forgepilot.project.web.SaveDocumentRequest;
 import com.forgepilot.system.activity.ActivityLogRecorder;
 import com.forgepilot.system.auth.AuthUser;
 import com.forgepilot.system.service.AiDraftService;
+import com.forgepilot.system.service.GuidanceService;
+import com.forgepilot.system.service.GuidanceService.EffectiveItem;
 import com.forgepilot.system.web.GenerateDraftRequest;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import java.time.LocalDate;
 import java.time.ZoneId;
 import java.util.ArrayList;
@@ -60,6 +64,8 @@ import org.springframework.web.server.ResponseStatusException;
 @Service
 public class ArtifactFlowService {
 
+    private static final Logger log = LoggerFactory.getLogger(ArtifactFlowService.class);
+
     private final RequirementMapper requirementMapper;
     private final AnalysisDraftMapper analysisDraftMapper;
     private final DefectMapper defectMapper;
@@ -73,6 +79,7 @@ public class ArtifactFlowService {
     private final TaskSessionService taskSessionService;
     private final AiDraftService aiDraftService;
     private final SceneConfigService sceneConfigService;
+    private final GuidanceService guidanceService;
     private final ActivityLogRecorder activityLogRecorder;
     private final TransactionTemplate transactionTemplate;
 
@@ -90,6 +97,7 @@ public class ArtifactFlowService {
             TaskSessionService taskSessionService,
             AiDraftService aiDraftService,
             SceneConfigService sceneConfigService,
+            GuidanceService guidanceService,
             ActivityLogRecorder activityLogRecorder,
             PlatformTransactionManager transactionManager) {
         this.requirementMapper = requirementMapper;
@@ -105,6 +113,7 @@ public class ArtifactFlowService {
         this.taskSessionService = taskSessionService;
         this.aiDraftService = aiDraftService;
         this.sceneConfigService = sceneConfigService;
+        this.guidanceService = guidanceService;
         this.activityLogRecorder = activityLogRecorder;
         this.transactionTemplate = new TransactionTemplate(transactionManager);
     }
@@ -146,15 +155,20 @@ public class ArtifactFlowService {
         String currentBody = notBlank(request == null ? null : request.body())
                 ? request.body()
                 : currentBody(requirement, key);
-        String generated = generateText(user, requirement, key, instruction, currentBody);
+        GeneratedText generated = generateText(user, requirement, key, instruction, currentBody);
         List<String> notices = new ArrayList<>();
-        if (generated == null) {
-            notices.add("未能按意见重新生成，已保留原稿。请检查项目是否已绑定模型，或改用直接编辑。");
-            generated = currentBody;
+        String body;
+        if (!generated.ok()) {
+            String reason = generated.error();
+            notices.add("未能按意见重新生成"
+                    + (notBlank(reason) ? "：" + reason : "")
+                    + "。已保留原稿。可检查项目绑定的模型，或改用直接编辑。");
+            body = currentBody;
         } else {
             notices.add("生成物已按意见更新，确认后进入下一环节");
+            body = generated.text();
         }
-        persistGenerated(user, requirement, key, generated);
+        persistGenerated(user, requirement, key, body);
         recordAction(user, requirement, "ARTIFACT_REVISE", "按意见更新生成物：" + SceneCatalog.label(key));
         return new ArtifactActionResult(board(user, requirementId), null, null, notices);
     }
@@ -167,18 +181,21 @@ public class ArtifactFlowService {
                 ? request.instruction().trim()
                 : defaultGenerateHint(key);
         String currentBody = currentBody(requirement, key);
-        String generated = generateText(user, requirement, key, instruction, currentBody);
+        GeneratedText generated = generateText(user, requirement, key, instruction, currentBody);
         List<String> notices = new ArrayList<>();
-        if (generated == null) {
+        if (!generated.ok()) {
+            String reasonSuffix = notBlank(generated.error()) ? "：" + generated.error() : "";
             if (!notBlank(currentBody)) {
-                generated = fallbackSpec(requirement);
-                persistGenerated(user, requirement, key, generated);
-                notices.add("模型未能生成草稿，已根据你填写的描述整理一版需求说明，可直接改或确认。");
+                String fallback = SceneCatalog.DESIGN.equals(key)
+                        ? fallbackDesign(requirement, currentBody, conventionsFor(user, requirement), generated.error())
+                        : fallbackSpec(requirement);
+                persistGenerated(user, requirement, key, fallback);
+                notices.add("模型未能生成草稿" + reasonSuffix + "。已根据你填写的描述和适用规约整理一版本地草稿，可直接改或确认。");
             } else {
-                notices.add("未能自动生成，已保留当前稿。可直接编辑，或在下面输入修改意见。");
+                notices.add("未能自动生成" + reasonSuffix + "。已保留当前稿。可直接编辑，或在下面输入修改意见。");
             }
         } else {
-            persistGenerated(user, requirement, key, generated);
+            persistGenerated(user, requirement, key, generated.text());
             notices.add("已按场景生成" + SceneCatalog.label(key) + "，请确认或修改。");
         }
         return new ArtifactActionResult(board(user, requirementId), null, null, notices);
@@ -589,13 +606,19 @@ public class ArtifactFlowService {
         if (currentDocumentBody(requirement.getId()) != null) {
             return new PendingStart(null, notices);
         }
-        String generated = generateText(user, requirement, SceneCatalog.DESIGN, defaultGenerateHint(SceneCatalog.DESIGN), specBody);
-        if (generated == null) {
-            generated = fallbackDesign(requirement, specBody);
-            notices.add("模型未能生成设计文档，已根据需求说明整理一版草稿，可直接改或确认。");
+        GeneratedText generated = generateText(
+                user, requirement, SceneCatalog.DESIGN, defaultGenerateHint(SceneCatalog.DESIGN), specBody);
+        String body;
+        if (!generated.ok()) {
+            body = fallbackDesign(requirement, specBody, conventionsFor(user, requirement), generated.error());
+            notices.add("模型未能生成设计文档"
+                    + (notBlank(generated.error()) ? "：" + generated.error() : "")
+                    + "。已根据需求说明和适用规约整理一版本地草稿，可直接改或确认。");
+        } else {
+            body = generated.text();
         }
         lifecycleService.saveDesignDocument(
-                user, requirement.getId(), new SaveDocumentRequest(requirement.getTitle() + " 设计文档", generated));
+                user, requirement.getId(), new SaveDocumentRequest(requirement.getTitle() + " 设计文档", body));
         return new PendingStart(null, notices);
     }
 
@@ -707,7 +730,8 @@ public class ArtifactFlowService {
         }
     }
 
-    private String generateText(AuthUser user, Requirement requirement, String key, String instruction, String currentBody) {
+    private GeneratedText generateText(
+            AuthUser user, Requirement requirement, String key, String instruction, String currentBody) {
         String scene = switch (key) {
             case SceneCatalog.DESIGN -> "DESIGN_REWRITE";
             case SceneCatalog.ACCEPTANCE -> "ACCEPTANCE";
@@ -723,9 +747,30 @@ public class ArtifactFlowService {
                     user,
                     new GenerateDraftRequest(
                             scene, requirement.getProjectId(), requirement.getId(), null, null, hint, null, null));
-            return draft == null ? null : draft.text();
+            if (draft == null || !notBlank(draft.text())) {
+                return GeneratedText.failed("模型没有返回可用文本");
+            }
+            return GeneratedText.ok(draft.text());
         } catch (RuntimeException ex) {
-            return null;
+            String reason = messageOf(ex);
+            log.warn(
+                    "生成草稿失败 artifact={} requirement={}: {}",
+                    key,
+                    requirement.getId(),
+                    reason);
+            return GeneratedText.failed(reason);
+        }
+    }
+
+    private List<EffectiveItem> conventionsFor(AuthUser user, Requirement requirement) {
+        try {
+            Project project = projectAccess.requireProjectMember(user, requirement.getProjectId());
+            List<EffectiveItem> items =
+                    guidanceService.applicableConventions(project.getTenantId(), project.getId());
+            return items == null ? List.of() : items;
+        } catch (RuntimeException ex) {
+            log.warn("加载适用规约失败 requirement={}: {}", requirement.getId(), messageOf(ex));
+            return List.of();
         }
     }
 
@@ -878,7 +923,7 @@ public class ArtifactFlowService {
 
     private static String defaultGenerateHint(String key) {
         return switch (key) {
-            case SceneCatalog.DESIGN -> "请根据需求说明写一份可直接确认的设计文档，包含页面结构、交互和实现要点。";
+            case SceneCatalog.DESIGN -> "请根据需求说明和适用规约写一份可直接确认的设计文档，必须包含：背景与目标、功能说明与页面结构、交互说明、技术方案、数据与校验、规范与约束、验收标准。规范与约束需写入适用的平台/租户/本项目规约，并补充与本需求相关的界面、代码和测试规范。不要只重复需求原文，不要编造仓库或分支名。";
             case SceneCatalog.DEFECT -> "请把缺陷现象、复现步骤和期望结果写清楚，便于直接开始修复。";
             default -> "请根据用户填写的标题和描述，生成结构清楚、可直接确认的需求说明。";
         };
@@ -895,11 +940,72 @@ public class ArtifactFlowService {
         return out.toString();
     }
 
-    private static String fallbackDesign(Requirement requirement, String specBody) {
-        return "# " + requirement.getTitle() + " 设计文档\n\n"
-                + "## 背景与目标\n\n"
-                + (notBlank(specBody) ? specBody.trim() : nullToEmpty(requirement.getDescription()))
-                + "\n\n## 实现要点\n\n- 按需求说明实现，确认后由平台按已绑定的工具和仓库自动开工。\n";
+    static String fallbackDesign(
+            Requirement requirement, String specBody, List<EffectiveItem> conventions, String failureReason) {
+        String source = notBlank(specBody) ? specBody.trim() : nullToEmpty(requirement.getDescription()).trim();
+        if (!notBlank(source)) {
+            source = "（需求说明暂缺，请按标题「" + requirement.getTitle() + "」补充后再确认。）";
+        }
+        StringBuilder out = new StringBuilder();
+        out.append("# ").append(requirement.getTitle()).append(" 设计文档\n\n");
+        if (notBlank(failureReason)) {
+            out.append("> 这是本地整理的草稿，因为模型未能生成：")
+                    .append(failureReason.trim())
+                    .append("。请审阅、补全后确认，或按意见重新生成。\n\n");
+        } else {
+            out.append("> 这是本地整理的草稿，请审阅、补全后确认。\n\n");
+        }
+        out.append("## 背景与目标\n\n");
+        out.append("围绕「").append(requirement.getTitle()).append("」实现以下目标，并在后续章节展开为可实现、可验收的说明：\n\n");
+        out.append(source).append("\n\n");
+        out.append("## 功能说明与页面结构\n\n");
+        out.append("- 页面应区分默认态、输入中和结果展示，让用户一眼看到当前在做什么。\n");
+        out.append("- 按需求说明拆分主要区域（例如输入区、结果区、错误或空状态），不要把全部逻辑堆在一处。\n");
+        out.append("- 文案使用简体中文，关键状态变化要能被用户直接看懂。\n\n");
+        out.append("## 交互说明\n\n");
+        out.append("- 用户完成输入后，按需求描述展示对应结果；输入不合法时给出明确提示，不展示错误结果。\n");
+        out.append("- 再次输入应覆盖上一次结果；清空或取消后回到默认状态。\n");
+        out.append("- 关键操作应可键盘完成，并避免重复提交造成的闪烁或重复渲染。\n\n");
+        out.append("## 技术方案\n\n");
+        out.append("- 在现有工程中实现页面、校验和展示逻辑，计算与界面分离，便于测试。\n");
+        out.append("- 不编造仓库名或分支名；确认本设计后，由平台按项目已绑定的工具和仓库开工，且不会自动合并。\n");
+        out.append("- 不引入与本需求无关的外部依赖，也不把其他项目的模块约束搬过来。\n\n");
+        out.append("## 数据与校验\n\n");
+        out.append("- 对用户输入做校验：必填、类型、范围和边界（如空值、非法字符、过大或过小的值）。\n");
+        out.append("- 校验失败时保留已输入内容，并说明如何修改。\n");
+        out.append("- 结果必须与输入一致、可复现，不丢失顺序或关键信息。\n\n");
+        out.append("## 规范与约束\n\n");
+        out.append(formatConventions(conventions));
+        out.append("特征层规范：\n");
+        out.append("- 界面与提示使用简体中文（zh-CN）。\n");
+        out.append("- 代码保持可读、可测试，校验与展示逻辑应能单独验证。\n");
+        out.append("- 实现与提交说明须遵守上方列出的适用规约。\n");
+        out.append("- 不编造仓库、分支或未提供的接口。\n\n");
+        out.append("## 验收标准\n\n");
+        out.append("- 按需求说明，给定合法输入即可得到正确、完整的展示结果。\n");
+        out.append("- 非法或空输入有明确提示，页面不崩溃、不展示误导性结果。\n");
+        out.append("- 覆盖典型路径与边界情况，测试要点可执行。\n");
+        out.append("- 适用规约在实现和提交说明中得到遵守。\n");
+        return out.toString();
+    }
+
+    static String formatConventions(List<EffectiveItem> conventions) {
+        if (conventions == null || conventions.isEmpty()) {
+            return "当前项目没有额外的目录规约。仍应遵守下列特征层规范。\n\n";
+        }
+        StringBuilder out = new StringBuilder();
+        out.append("适用规约（仅限平台、本租户和当前项目）：\n\n");
+        for (EffectiveItem item : conventions) {
+            out.append("- [")
+                    .append(item.scope() == null ? "-" : item.scope())
+                    .append("] ")
+                    .append(item.title() == null ? "未命名" : item.title().trim())
+                    .append("：")
+                    .append(item.body() == null ? "" : item.body().trim())
+                    .append("\n");
+        }
+        out.append("\n");
+        return out.toString();
     }
 
     private static String defaultTaskTitle(Requirement requirement, String taskType, ConfirmArtifactRequest request) {
@@ -982,6 +1088,20 @@ public class ArtifactFlowService {
             return status.getReason();
         }
         return ex.getMessage() == null ? ex.getClass().getSimpleName() : ex.getMessage();
+    }
+
+    record GeneratedText(String text, String error) {
+        static GeneratedText ok(String text) {
+            return new GeneratedText(text, null);
+        }
+
+        static GeneratedText failed(String error) {
+            return new GeneratedText(null, error);
+        }
+
+        boolean ok() {
+            return notBlank(text);
+        }
     }
 
     record PendingStart(String taskIdToStart, List<String> notices) {}
