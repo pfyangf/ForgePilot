@@ -1586,9 +1586,9 @@ a {
   line-height: 1.7;
   color: var(--fp-color-text);
 }
-.fp-markdown-body :deep(h1),
-.fp-markdown-body :deep(h2),
-.fp-markdown-body :deep(h3) {
+.fp-markdown-body h1,
+.fp-markdown-body h2,
+.fp-markdown-body h3 {
   color: var(--fp-color-ink);
   margin: 0.8em 0 0.4em;
 }
