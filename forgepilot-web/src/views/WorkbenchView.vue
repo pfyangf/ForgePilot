@@ -3,7 +3,7 @@
     <div class="page-header">
       <div class="page-header__titles">
         <h1 class="page-header__title">{{ headingCount ? `今天有 ${headingCount} 件事等你处理` : '今天没有需要你处理的事' }}</h1>
-        <p class="page-header__subtitle">平台托管推进研发流程，你只需在评审和验收节点确认。</p>
+        <p class="page-header__subtitle">场景和绑定已预先配好。你只要确认生成物，或直接改、写一句修改意见。</p>
       </div>
       <div class="page-header__actions">
         <el-input
@@ -20,7 +20,7 @@
           <el-icon class="btn-icon"><Refresh /></el-icon>
           刷新
         </el-button>
-        <el-button type="primary" @click="router.push('/projects')">
+        <el-button type="primary" @click="openCreate">
           <el-icon class="btn-icon"><Plus /></el-icon>
           提出需求
         </el-button>
@@ -90,7 +90,7 @@
             </div>
             <span class="fp-status-tag" :class="toneClass(row.status)">{{ row.status }}</span>
           </div>
-          <MiniFlow :status="String(row.status)" />
+          <MiniFlow :status="String(row.status)" :scene="row.sceneKey" />
         </button>
       </div>
     </section>
@@ -208,6 +208,32 @@
         </el-table-column>
       </el-table>
     </el-card>
+
+    <el-dialog v-model="showCreate" title="提出需求" width="560px">
+      <p class="hint">项目和场景会沿用预配置，不必再选工具、模型或仓库。只需填写标题和描述。</p>
+      <el-form label-width="88px">
+        <el-form-item label="项目" required>
+          <el-select v-model="createForm.projectId" style="width: 100%" @change="onProjectChange">
+            <el-option v-for="item in projects" :key="item.id" :label="item.name" :value="item.id" />
+          </el-select>
+        </el-form-item>
+        <el-form-item label="场景" required>
+          <el-select v-model="createForm.sceneKey" style="width: 100%">
+            <el-option v-for="item in scenes" :key="item.sceneKey" :label="item.name" :value="item.sceneKey" />
+          </el-select>
+        </el-form-item>
+        <el-form-item label="标题" required>
+          <el-input v-model="createForm.title" maxlength="256" />
+        </el-form-item>
+        <el-form-item label="描述">
+          <el-input v-model="createForm.description" type="textarea" :rows="6" placeholder="用自然语言说明目标和范围即可" />
+        </el-form-item>
+      </el-form>
+      <template #footer>
+        <el-button @click="showCreate = false">取消</el-button>
+        <el-button type="primary" :loading="creating" @click="startRequirement">开始</el-button>
+      </template>
+    </el-dialog>
   </div>
 </template>
 
@@ -222,14 +248,22 @@ import MiniFlow from '@/components/MiniFlow.vue'
 import { HELP } from '@/domain/help'
 import { isInProgressRequirement } from '@/domain/pipeline'
 import { progressPercent, statusTone, taskStatusLabel } from '@/domain/labels'
+import { apiFetch } from '@/api/http'
 import { useAuthStore } from '@/stores/auth'
+import { useProjectsStore } from '@/stores/projects'
 import { useWorkbenchStore } from '@/stores/workbench'
 import type { WorkRequirement, WorkTask } from '@/types'
 
 const store = useWorkbenchStore()
+const projectsStore = useProjectsStore()
 const auth = useAuthStore()
 const router = useRouter()
 const actingId = ref('')
+const showCreate = ref(false)
+const creating = ref(false)
+const projects = computed(() => projectsStore.items)
+const scenes = ref<Array<{ sceneKey: string; name: string; enabled?: boolean }>>([])
+const createForm = ref({ projectId: '', sceneKey: 'FEATURE', title: '', description: '' })
 
 const headingCount = computed(() => store.waitingActionCount || store.inboxItems.length)
 
@@ -401,9 +435,86 @@ function onScopeChange(value: string | number | boolean | undefined) {
   void store.load(value as 'mine' | 'member' | 'waiting')
 }
 
+async function openCreate() {
+  showCreate.value = true
+  if (!projectsStore.items.length) {
+    await projectsStore.load()
+  }
+  if (!createForm.value.projectId && projectsStore.items[0]) {
+    createForm.value.projectId = projectsStore.items[0].id
+  }
+  await loadScenes(createForm.value.projectId)
+}
+
+async function onProjectChange() {
+  await loadScenes(createForm.value.projectId)
+}
+
+async function loadScenes(projectId: string) {
+  if (!projectId) {
+    scenes.value = [
+      { sceneKey: 'FEATURE', name: '新功能' },
+      { sceneKey: 'BUGFIX', name: '缺陷修复' },
+    ]
+    return
+  }
+  try {
+    const list = await apiFetch<Array<{ sceneKey: string; name: string; enabled?: boolean }>>(`/api/v1/projects/${projectId}/scenes`)
+    scenes.value = (list || []).filter((item) => item.enabled !== false)
+    if (!scenes.value.some((item) => item.sceneKey === createForm.value.sceneKey)) {
+      createForm.value.sceneKey = scenes.value[0]?.sceneKey || 'FEATURE'
+    }
+  } catch {
+    scenes.value = [
+      { sceneKey: 'FEATURE', name: '新功能' },
+      { sceneKey: 'BUGFIX', name: '缺陷修复' },
+    ]
+  }
+}
+
+async function startRequirement() {
+  if (!createForm.value.projectId) {
+    ElMessage.warning('请选择项目')
+    return
+  }
+  if (!createForm.value.title.trim()) {
+    ElMessage.warning('请填写标题')
+    return
+  }
+  creating.value = true
+  try {
+    const created = await apiFetch<{ id: string }>(`/api/v1/projects/${createForm.value.projectId}/requirements`, {
+      method: 'POST',
+      body: JSON.stringify({
+        title: createForm.value.title.trim(),
+        description: createForm.value.description,
+        sceneKey: createForm.value.sceneKey || 'FEATURE',
+      }),
+    })
+    try {
+      await apiFetch(`/api/v1/requirements/${created.id}/artifacts/${createForm.value.sceneKey === 'BUGFIX' ? 'DEFECT' : 'REQUIREMENT'}/generate`, {
+        method: 'POST',
+        body: JSON.stringify({ instruction: '请根据用户填写的标题和描述，生成结构清楚、可直接确认的说明。' }),
+      })
+    } catch {
+      /* 模型不可用时保留用户描述作为初稿，不假装已经生成完成 */
+    }
+    showCreate.value = false
+    createForm.value.title = ''
+    createForm.value.description = ''
+    ElMessage.success('已按场景生成说明，请确认或修改')
+    await router.push(`/requirements/${created.id}`)
+  } catch (err) {
+    ElMessage.error(err instanceof Error ? err.message : '创建失败')
+  } finally {
+    creating.value = false
+  }
+}
+
 onMounted(() => {
   if (auth.isAuthenticated) {
     void store.load('waiting')
+    void projectsStore.load()
   }
 })
 

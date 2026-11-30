@@ -8,7 +8,6 @@
       <div class="fp-flow-legend">
         <span><i class="done"></i>已完成</span>
         <span><i class="now"></i>进行中</span>
-        <span><i class="loop"></i>缺陷回路</span>
         <span><i class="todo"></i>未开始</span>
       </div>
     </div>
@@ -17,19 +16,19 @@
         <div v-for="group in groups" :key="group.name" class="fp-flow-group">
           <div class="fp-flow-group__name">{{ group.name }}</div>
           <div class="fp-flow-track">
-            <template v-for="(stage, index) in group.stages" :key="stage.id">
+            <template v-for="(stage, index) in group.artifacts" :key="stage.key">
               <button
                 class="fp-flow-node"
-                :class="`is-${stateOf(stage.id)}`"
+                :class="`is-${stage.state}`"
                 type="button"
-                :title="stage.id"
-                @click="emit('select', stage.id)"
+                :title="stage.label"
+                @click="emit('select', stage.key)"
               >
                 <span class="fp-flow-node__orb" aria-hidden="true">
-                  <svg v-if="stateOf(stage.id) === 'done' || stateOf(stage.id) === 'loop'" viewBox="0 0 12 12" fill="none">
+                  <svg v-if="stage.state === 'done'" viewBox="0 0 12 12" fill="none">
                     <path d="M2.2 6.2l2.4 2.4 5.2-5.2" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" />
                   </svg>
-                  <svg v-else-if="stateOf(stage.id) === 'current'" viewBox="0 0 12 12">
+                  <svg v-else-if="stage.state === 'current'" viewBox="0 0 12 12">
                     <circle cx="6" cy="6" r="2.5" fill="currentColor" />
                   </svg>
                   <svg v-else viewBox="0 0 12 12" fill="none">
@@ -39,33 +38,11 @@
                 <span class="fp-flow-node__name">{{ stage.label }}</span>
               </button>
               <span
-                v-if="index < group.stages.length - 1"
+                v-if="index < group.artifacts.length - 1"
                 class="fp-flow-edge"
-                :class="`is-${edgeOf(stage.id)}`"
+                :class="`is-${edgeOf(stage.key, index, group.artifacts)}`"
               />
             </template>
-          </div>
-          <div v-if="group.name === '缺陷与交付' && showLoop" class="fp-flow-loop">
-            <div class="fp-flow-loop__cap">{{ loopCaption || '从测试分出的缺陷回路' }}</div>
-            <div class="fp-flow-track">
-              <template v-for="(stage, index) in loopStages" :key="stage.id">
-                <button
-                  class="fp-flow-node"
-                  :class="`is-${stateOf(stage.id)}`"
-                  type="button"
-                  :title="stage.id"
-                  @click="emit('select', stage.id)"
-                >
-                  <span class="fp-flow-node__orb" aria-hidden="true">
-                    <svg viewBox="0 0 12 12" fill="none">
-                      <path d="M2.2 6.2l2.4 2.4 5.2-5.2" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" />
-                    </svg>
-                  </span>
-                  <span class="fp-flow-node__name">{{ stage.label }}</span>
-                </button>
-                <span v-if="index < loopStages.length - 1" class="fp-flow-edge is-done" />
-              </template>
-            </div>
           </div>
         </div>
       </div>
@@ -75,46 +52,23 @@
 
 <script setup lang="ts">
 import { computed } from 'vue'
-import {
-  LOOP_STAGE_IDS,
-  PIPELINE_GROUPS,
-  PIPELINE_STAGES,
-  edgeState,
-  nodeVisualState,
-  stageDef,
-  type PipelineStageId,
-} from '@/domain/pipeline'
+import { artifactBoardTitle, artifactGroups, type ArtifactKey } from '@/domain/artifacts'
 
 const props = defineProps<{
   currentStage: string
-  currentStageIndex?: number
-  title: string
-  showLoop?: boolean
-  loopCaption?: string
+  status?: string
+  scene?: string
+  title?: string
 }>()
 
 const emit = defineEmits<{ select: [stage: string] }>()
 
-const currentIndex = computed(() =>
-  props.currentStageIndex == null
-    ? PIPELINE_STAGES.findIndex((item) => item.id === props.currentStage)
-    : props.currentStageIndex,
-)
+const groups = computed(() => artifactGroups(props.scene, props.currentStage as ArtifactKey, props.status || ''))
+const title = computed(() => props.title || artifactBoardTitle(props.status || '', props.currentStage))
 
-const groups = computed(() =>
-  PIPELINE_GROUPS.map((group) => ({
-    name: group.name,
-    stages: group.stageIds.map((id) => stageDef(id)!).filter(Boolean),
-  })),
-)
-
-const loopStages = computed(() => LOOP_STAGE_IDS.map((id) => stageDef(id)!).filter(Boolean))
-
-function stateOf(stage: PipelineStageId | string) {
-  return nodeVisualState(stage, props.currentStage, currentIndex.value)
-}
-
-function edgeOf(stage: PipelineStageId | string) {
-  return edgeState(stage, props.currentStage, currentIndex.value)
+function edgeOf(key: string, index: number, artifacts: Array<{ key: string; state: string }>) {
+  if (artifacts[index].state === 'done') return 'done'
+  if (artifacts[index].state === 'current') return 'current'
+  return 'todo'
 }
 </script>

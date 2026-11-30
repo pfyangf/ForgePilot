@@ -1,53 +1,38 @@
 import { describe, expect, it } from 'vitest'
 import {
   currentStageFromStatus,
-  defectLoopCaption,
   edgeState,
   flowBoardTitle,
   miniPipeline,
   nodeVisualState,
-  shouldShowDefectLoop,
   stageIndex,
 } from './pipeline'
 
-describe('pipeline visual states', () => {
-  it('marks completed and current nodes on the main track', () => {
-    expect(nodeVisualState('提出需求', '验收测试')).toBe('done')
-    expect(nodeVisualState('验收测试', '验收测试')).toBe('current')
-    expect(nodeVisualState('发布', '验收测试')).toBe('todo')
-    expect(edgeState('验收测试', '验收测试')).toBe('current')
-    expect(edgeState('回归测试', '验收测试')).toBe('done')
+describe('artifact pipeline visual states', () => {
+  it('marks completed and current artifacts on the main track', () => {
+    expect(nodeVisualState('REQUIREMENT', 'ACCEPTANCE', undefined, '待验收')).toBe('done')
+    expect(nodeVisualState('ACCEPTANCE', 'ACCEPTANCE', undefined, '待验收')).toBe('current')
+    expect(nodeVisualState('RELEASE', 'ACCEPTANCE', undefined, '待验收')).toBe('todo')
+    expect(edgeState('ACCEPTANCE', 'ACCEPTANCE')).toBe('current')
+    expect(edgeState('TEST', 'ACCEPTANCE')).toBe('done')
   })
 
-  it('uses loop styling for defect nodes that have been reached', () => {
-    expect(nodeVisualState('缺陷登记', '缺陷修改')).toBe('loop')
-    expect(nodeVisualState('缺陷修改', '缺陷修改')).toBe('loop')
-    expect(nodeVisualState('回归测试', '缺陷修改')).toBe('todo')
-    expect(nodeVisualState('测试', '缺陷修改')).toBe('done')
-  })
-
-  it('shows the defect loop when defects exist or the current stage is in the loop', () => {
-    expect(shouldShowDefectLoop('测试', [])).toBe(false)
-    expect(shouldShowDefectLoop('测试', [{ status: 'CLOSED' }])).toBe(true)
-    expect(shouldShowDefectLoop('缺陷修改', [])).toBe(true)
-    expect(defectLoopCaption('验收测试', [{ status: 'CLOSED' }])).toContain('已关闭')
-    expect(defectLoopCaption('测试中', [{ status: 'IN_FIX' }])).toContain('处理中')
-  })
-
-  it('builds a compact workbench pipeline from status', () => {
+  it('builds a compact workbench pipeline from status and scene', () => {
     const acceptance = miniPipeline('待验收')
     expect(acceptance.map((item) => item.state)).toEqual(['done', 'done', 'done', 'done', 'current', 'todo'])
+    expect(acceptance.map((item) => item.label)).toEqual(['需求说明', '设计文档', '编码和 PR', '测试结果', '验收', '发布'])
     const released = miniPipeline('已发布')
     expect(released.every((item) => item.state === 'done')).toBe(true)
     const coding = miniPipeline('开发中')
-    expect(coding.find((item) => item.key === 'develop')?.state).toBe('current')
-    const fixing = miniPipeline('测试中', '缺陷修改')
-    expect(fixing.find((item) => item.key === 'test')?.state).toBe('loop')
+    expect(coding.find((item) => item.key === 'CODING_PR')?.state).toBe('current')
+    const bugfix = miniPipeline('测试中', undefined, 'BUGFIX')
+    expect(bugfix.map((item) => item.key)).toEqual(['DEFECT', 'FIX_PR', 'REGRESSION', 'ACCEPTANCE', 'RELEASE'])
+    expect(bugfix.find((item) => item.key === 'REGRESSION')?.state).toBe('current')
   })
 
   it('maps statuses and writes a concrete board title', () => {
-    expect(currentStageFromStatus('待验收')).toBe('验收测试')
-    expect(stageIndex('发布')).toBe(14)
-    expect(flowBoardTitle('验收测试', '待验收')).toContain('发布还不能开始')
+    expect(currentStageFromStatus('待验收')).toBe('ACCEPTANCE')
+    expect(stageIndex('RELEASE')).toBe(5)
+    expect(flowBoardTitle('RELEASE', '已完成')).toContain('目标分支')
   })
 })

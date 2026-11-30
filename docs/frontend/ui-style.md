@@ -23,7 +23,7 @@ ForgePilot 工作台是企业后台，不是营销站，也不是云 IDE。视�
 
 ## 颜色与字体
 
-- 页面背景 `#F3F5F8`，卡片和顶栏为白色，侧栏与编辑器底色 `#0F172A`，主文字 `#2F3540` / 墨色 `#1F2329`，次要文字 `#646A73`，边框 `#E5E6EB`，主色 `#2F6BFF`，浅主色 `#EAF1FF`，成功色 `#2BA471`。
+- 默认是偏亮的科技蓝深色主题，不是近黑海军，也不是浅灰后台。深色背景约 `#0B1B33` / `#12243A`，抬升卡片约 `#1A3352` / `#21426A`，主色 `#3B8CFF`，浅主色与发光沿用 `--fp-color-primary-soft` / `--fp-color-glow-primary`。浅色主题同样使用该科技蓝主色，背景带淡蓝而不是纯灰。
 - 控件高度约 `32px`，圆角 `6–8px`。通过覆盖 Element Plus 的 `--el-color-primary` 等变量保持一致。
 - 字体栈：`"PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans SC", system-ui, sans-serif`。不要把 `Segoe UI` 放在中文字体前面，以免中西文混排高低不齐。
 - 日志、Diff 和 Markdown 源码使用等宽字体，深色底；增加和删除行分别用绿色和红色，与 `base.css` 中的 `.log`、`.diff`、`.diff-add`、`.diff-del` 保持一致。

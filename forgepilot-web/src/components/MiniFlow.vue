@@ -16,6 +16,6 @@
 import { computed } from 'vue'
 import { miniPipeline, type MiniNode } from '@/domain/pipeline'
 
-const props = defineProps<{ status: string; currentStage?: string }>()
-const nodes = computed<MiniNode[]>(() => miniPipeline(props.status, props.currentStage))
+const props = defineProps<{ status: string; currentStage?: string; scene?: string }>()
+const nodes = computed<MiniNode[]>(() => miniPipeline(props.status, props.currentStage, props.scene))
 </script>

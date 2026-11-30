@@ -560,9 +560,11 @@ public class RequirementLifecycleService {
         Requirement requirement = requireRequirement(requirementId);
         GateView gates = toGateView(
                 requirement, currentDocument(requirementId), tasksOf(requirementId), defectsOf(requirementId));
-        if (!gates.blockers().isEmpty()) {
+        List<String> blockers = RequirementStatusMachine.startBlockers(
+                taskType, toSnapshot(gates), "BUGFIX".equals(requirement.getSceneKey()));
+        if (!blockers.isEmpty()) {
             throw new ResponseStatusException(
-                    HttpStatus.BAD_REQUEST, "尚不满足开工门禁：" + String.join("；", gates.blockers()));
+                    HttpStatus.BAD_REQUEST, "尚不满足开工门禁：" + String.join("；", blockers));
         }
     }
 
@@ -736,6 +738,17 @@ public class RequirementLifecycleService {
         return review;
     }
 
+
+    private static RequirementStatusMachine.GateSnapshot toSnapshot(GateView gates) {
+        return new RequirementStatusMachine.GateSnapshot(
+                gates.requirementReviewApproved(),
+                gates.designDocumentExists(),
+                gates.designReviewApproved(),
+                gates.codingToolBound(),
+                gates.modelBound(),
+                gates.repoBound());
+    }
+
     private GateView toGateView(
             Requirement requirement,
             RequirementDocument current,
@@ -758,7 +771,8 @@ public class RequirementLifecycleService {
         boolean repoBound = repoCount != 0;
         GateSnapshot snapshot = new GateSnapshot(
                 requirementApproved, designExists, designApproved, codingToolBound, modelBound, repoBound);
-        List<String> blockers = RequirementStatusMachine.startBlockers("IMPLEMENT", snapshot);
+        List<String> blockers = RequirementStatusMachine.startBlockers(
+                "IMPLEMENT", snapshot, "BUGFIX".equals(requirement.getSceneKey()));
         int stageIndex = RequirementStatusMachine.currentStageIndex(requirement.getStatus(), snapshot, tasks, defects);
         String stage = RequirementStatusMachine.STAGES.get(Math.min(stageIndex, RequirementStatusMachine.STAGES.size() - 1));
         return new GateView(
@@ -768,7 +782,7 @@ public class RequirementLifecycleService {
                 codingToolBound,
                 modelBound,
                 repoBound,
-                snapshot.canStartImplementOrBugfix(),
+                blockers.isEmpty(),
                 blockers,
                 stageIndex,
                 stage,

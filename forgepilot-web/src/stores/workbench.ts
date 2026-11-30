@@ -23,6 +23,7 @@ interface ApiRequirement {
   projectName: string
   createdBy: string
   ownerId: string
+  sceneKey?: string
   draft: string
   confirmed: boolean
   taskDone: number
@@ -147,6 +148,7 @@ function toRequirement(item: ApiRequirement): WorkRequirement {
     projectName: item.projectName,
     createdBy: item.createdBy,
     ownerId: item.ownerId,
+    sceneKey: item.sceneKey,
     draft: item.draft || '',
     suggestions: [],
     confirmed: item.confirmed,

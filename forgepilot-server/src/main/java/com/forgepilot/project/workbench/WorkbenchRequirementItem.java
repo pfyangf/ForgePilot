@@ -9,6 +9,7 @@ public record WorkbenchRequirementItem(
         String projectName,
         String createdBy,
         String ownerId,
+        String sceneKey,
         String draft,
         boolean confirmed,
         int taskDone,

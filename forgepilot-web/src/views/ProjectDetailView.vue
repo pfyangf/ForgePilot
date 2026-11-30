@@ -36,6 +36,71 @@
       <p class="hint">任务启动时可选择「使用项目默认」。换成别的供应商时，模型列表会跟着变，不用手填模型 ID。</p>
     </el-card>
 
+    
+    <el-card class="block">
+      <template #header>
+        <div class="row-between">
+          <span>场景预配置</span>
+          <el-button type="primary" :loading="savingScene" @click="saveScene">保存场景配置</el-button>
+        </div>
+      </template>
+      <p class="hint" style="margin-top: 0">提前配好产物顺序、默认仓库、分支规则、发布目标分支和编码工具。日常提出需求时直接沿用，不必再选一遍。</p>
+      <div class="scene-tabs">
+        <el-button
+          v-for="item in scenes"
+          :key="item.sceneKey"
+          :type="item.sceneKey === activeSceneKey ? 'primary' : 'default'"
+          @click="selectScene(item.sceneKey)"
+        >
+          {{ item.name }}
+        </el-button>
+      </div>
+      <el-form v-if="sceneForm" label-width="132px" class="block">
+        <el-form-item label="启用">
+          <el-switch v-model="sceneForm.enabled" />
+        </el-form-item>
+        <el-form-item label="产物顺序">
+          <div class="artifact-order">
+            <div v-for="(key, index) in sceneForm.artifactKeys" :key="key" class="artifact-row">
+              <span class="artifact-idx">{{ index + 1 }}</span>
+              <span>{{ artifactLabel(key) }}</span>
+              <el-button link :disabled="index === 0" @click="moveArtifact(index, -1)">上移</el-button>
+              <el-button link :disabled="index === sceneForm.artifactKeys.length - 1" @click="moveArtifact(index, 1)">下移</el-button>
+            </div>
+          </div>
+        </el-form-item>
+        <el-form-item label="默认仓库">
+          <el-select v-model="sceneForm.defaultRepositoryId" clearable style="width: 100%">
+            <el-option
+              v-for="repo in store.detail?.repositories || []"
+              :key="repo.id"
+              :label="repo.displayName"
+              :value="repo.id"
+            />
+          </el-select>
+        </el-form-item>
+        <el-form-item label="分支名规则">
+          <el-select v-model="sceneForm.branchNameRule" style="width: 100%" allow-create filterable>
+            <el-option label="fp/{requirementCode}（平台默认）" value="fp/{requirementCode}" />
+            <el-option label="fp/{requirementCode}-{taskCode}" value="fp/{requirementCode}-{taskCode}" />
+            <el-option label="fp/{taskCode}" value="fp/{taskCode}" />
+          </el-select>
+        </el-form-item>
+        <el-form-item label="发布目标分支">
+          <el-input v-model="sceneForm.releaseTargetBranch" placeholder="例如 main" />
+        </el-form-item>
+        <el-form-item label="编码工具与模型">
+          <BindChain
+            :tools="tools"
+            :providers="providers"
+            v-model:agent-profile-id="sceneForm.defaultAgentProfileId"
+            v-model:model-provider-id="sceneForm.defaultModelProviderId"
+            v-model:model-id="sceneForm.defaultModelId"
+          />
+        </el-form-item>
+      </el-form>
+    </el-card>
+
     <el-card class="block">
       <template #header>
         <div class="row-between">
@@ -195,6 +260,7 @@ import { ElMessage } from 'element-plus'
 import { apiFetch } from '@/api/http'
 import BindChain from '@/components/BindChain.vue'
 import { useCatalogOptions } from '@/composables/useCatalogOptions'
+import { artifactLabel } from '@/domain/artifacts'
 import { useProjectsStore } from '@/stores/projects'
 
 const props = defineProps<{ id: string }>()
@@ -213,6 +279,23 @@ const showMember = ref(false)
 const members = ref<{ membershipId: string; userId: string; username: string; displayName: string; role: string }[]>([])
 const memberForm = reactive({ username: '', displayName: '', password: '', role: 'member' })
 const saving = ref(false)
+const savingScene = ref(false)
+const scenes = ref<SceneConfig[]>([])
+const activeSceneKey = ref('FEATURE')
+const sceneForm = ref<SceneConfig | null>(null)
+
+interface SceneConfig {
+  sceneKey: string
+  name: string
+  enabled: boolean
+  defaultRepositoryId?: string | null
+  branchNameRule: string
+  releaseTargetBranch: string
+  defaultAgentProfileId?: string | null
+  defaultModelProviderId?: string | null
+  defaultModelId?: string | null
+  artifactKeys: string[]
+}
 const repoForm = reactive({
   displayName: '',
   cloneUrl: '',
@@ -259,6 +342,54 @@ async function refresh() {
     members.value = await apiFetch(`/api/v1/projects/${props.id}/members`)
   } catch {
     members.value = []
+  }
+  await loadScenes()
+}
+
+async function loadScenes() {
+  try {
+    scenes.value = await apiFetch<SceneConfig[]>(`/api/v1/projects/${props.id}/scenes`)
+    const current = scenes.value.find((item) => item.sceneKey === activeSceneKey.value) || scenes.value[0]
+    if (current) {
+      selectScene(current.sceneKey)
+    }
+  } catch {
+    scenes.value = []
+    sceneForm.value = null
+  }
+}
+
+function selectScene(key: string) {
+  activeSceneKey.value = key
+  const current = scenes.value.find((item) => item.sceneKey === key)
+  sceneForm.value = current ? { ...current, artifactKeys: [...(current.artifactKeys || [])] } : null
+}
+
+function moveArtifact(index: number, delta: number) {
+  if (!sceneForm.value) return
+  const next = index + delta
+  if (next < 0 || next >= sceneForm.value.artifactKeys.length) return
+  const keys = [...sceneForm.value.artifactKeys]
+  const [item] = keys.splice(index, 1)
+  keys.splice(next, 0, item)
+  sceneForm.value.artifactKeys = keys
+}
+
+async function saveScene() {
+  if (!sceneForm.value) return
+  savingScene.value = true
+  try {
+    const saved = await apiFetch<SceneConfig>(`/api/v1/projects/${props.id}/scenes/${sceneForm.value.sceneKey}`, {
+      method: 'PUT',
+      body: JSON.stringify(sceneForm.value),
+    })
+    ElMessage.success('场景配置已保存，日常提出需求时会直接沿用')
+    scenes.value = scenes.value.map((item) => (item.sceneKey === saved.sceneKey ? saved : item))
+    selectScene(saved.sceneKey)
+  } catch (err) {
+    ElMessage.error(err instanceof Error ? err.message : '保存失败')
+  } finally {
+    savingScene.value = false
   }
 }
 
@@ -400,6 +531,26 @@ async function addRequirement() {
 .hint {
   color: var(--fp-color-text-secondary);
   margin: 12px 0 0;
+}
+.scene-tabs {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.artifact-order {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: 100%;
+}
+.artifact-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.artifact-idx {
+  width: 20px;
+  color: var(--fp-color-muted);
 }
 .name-cell {
   display: flex;

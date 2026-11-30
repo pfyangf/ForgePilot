@@ -149,6 +149,7 @@ public class WorkbenchService {
                     project.getName(),
                     requirement.getCreatedBy(),
                     requirement.getOwnerId(),
+                    requirement.getSceneKey() == null || requirement.getSceneKey().isBlank() ? "FEATURE" : requirement.getSceneKey(),
                     requirement.getDescription() == null ? "" : requirement.getDescription(),
                     !"待分析".equals(requirement.getStatus()) && !"设计中".equals(requirement.getStatus()),
                     counts[0],

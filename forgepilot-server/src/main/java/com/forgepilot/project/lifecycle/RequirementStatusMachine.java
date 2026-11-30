@@ -116,7 +116,11 @@ public final class RequirementStatusMachine {
             return "测试中";
         }
         if (allCompleted && !hasBlockingDefects) {
-            return "待验收";
+            // 测试结果需要人工确认后才进入验收，避免跳过确认直接待验收。
+            if ("待验收".equals(current) || "已完成".equals(current) || "已发布".equals(current)) {
+                return current;
+            }
+            return "测试中";
         }
         if (allCompleted && hasBlockingDefects) {
             return "开发中";
@@ -153,11 +157,17 @@ public final class RequirementStatusMachine {
     }
 
     public static List<String> startBlockers(String taskType, GateSnapshot gates) {
+        return startBlockers(taskType, gates, false);
+    }
+
+    public static List<String> startBlockers(String taskType, GateSnapshot gates, boolean skipDocumentGates) {
         if (!requiresStartGate(taskType)) {
             return List.of();
         }
         List<String> blockers = new ArrayList<>();
-        blockers.addAll(reviewBlockers(gates));
+        if (!skipDocumentGates) {
+            blockers.addAll(reviewBlockers(gates));
+        }
         blockers.addAll(bindingBlockers(gates));
         return List.copyOf(blockers);
     }

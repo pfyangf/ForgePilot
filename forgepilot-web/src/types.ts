@@ -27,6 +27,7 @@ export interface WorkRequirement {
   projectName: string
   createdBy: string
   ownerId: string
+  sceneKey?: string
   draft: string
   suggestions: SuggestedTask[]
   confirmed: boolean

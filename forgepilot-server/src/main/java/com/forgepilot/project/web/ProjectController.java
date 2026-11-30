@@ -1,5 +1,7 @@
 package com.forgepilot.project.web;
 
+import com.forgepilot.project.artifact.SceneConfigService;
+import com.forgepilot.project.artifact.SceneConfigService.SceneView;
 import com.forgepilot.project.service.ProjectService;
 import com.forgepilot.project.service.ProjectService.ProjectDetailView;
 import com.forgepilot.project.service.ProjectService.ProjectView;
@@ -19,6 +21,7 @@ import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PatchMapping;
 import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RequestMapping;
@@ -32,16 +35,19 @@ public class ProjectController {
     private final RequirementService requirementService;
     private final RequirementLifecycleService lifecycleService;
     private final RepositoryBranchService repositoryBranchService;
+    private final SceneConfigService sceneConfigService;
 
     public ProjectController(
             ProjectService projectService,
             RequirementService requirementService,
             RequirementLifecycleService lifecycleService,
-            RepositoryBranchService repositoryBranchService) {
+            RepositoryBranchService repositoryBranchService,
+            SceneConfigService sceneConfigService) {
         this.projectService = projectService;
         this.requirementService = requirementService;
         this.lifecycleService = lifecycleService;
         this.repositoryBranchService = repositoryBranchService;
+        this.sceneConfigService = sceneConfigService;
     }
 
     @GetMapping
@@ -59,6 +65,24 @@ public class ProjectController {
         return projectService.get(AuthContext.require(), projectId);
     }
 
+
+    @GetMapping("/{projectId}/scenes")
+    public List<SceneView> scenes(@PathVariable String projectId) {
+        return sceneConfigService.list(AuthContext.require(), projectId);
+    }
+
+    @GetMapping("/{projectId}/scenes/{sceneKey}")
+    public SceneView scene(@PathVariable String projectId, @PathVariable String sceneKey) {
+        return sceneConfigService.get(AuthContext.require(), projectId, sceneKey);
+    }
+
+    @PutMapping("/{projectId}/scenes/{sceneKey}")
+    public SceneView updateScene(
+            @PathVariable String projectId,
+            @PathVariable String sceneKey,
+            @RequestBody @Valid UpdateSceneRequest request) {
+        return sceneConfigService.update(AuthContext.require(), projectId, sceneKey, request);
+    }
 
     @PatchMapping("/{projectId}/defaults")
     public ProjectView updateDefaults(

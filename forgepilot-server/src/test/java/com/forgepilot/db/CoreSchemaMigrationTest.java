@@ -87,6 +87,20 @@ class CoreSchemaMigrationTest {
         assertThat(sql).contains("unique (requirement_id, proposal_id)");
     }
 
+    @Test
+    void sceneConfigMigrationAddsProjectSceneAndRequirementSceneKey() throws IOException {
+        String sql = new String(
+                new ClassPathResource("db/migration/V13__project_scene_and_requirement_scene.sql").getContentAsByteArray(),
+                StandardCharsets.UTF_8);
+        assertThat(sql).contains("create table if not exists project_scene");
+        assertThat(sql).contains("branch_name_rule");
+        assertThat(sql).contains("release_target_branch");
+        assertThat(sql).contains("artifact_keys");
+        assertThat(sql).contains("alter table requirement add column if not exists scene_key");
+        assertThat(sql).contains("'FEATURE', 'BUGFIX'");
+        assertThat(sql).contains("fp/{requirementCode}");
+    }
+
     private static String table(String sql, String name, String next) {
         String start = "create table " + name + " (";
         int from = sql.indexOf(start);

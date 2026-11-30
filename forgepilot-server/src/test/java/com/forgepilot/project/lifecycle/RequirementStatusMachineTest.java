@@ -64,6 +64,11 @@ class RequirementStatusMachineTest {
                         "测试中",
                         List.of(new TaskSnapshot("IMPLEMENT", "COMPLETED"), new TaskSnapshot("TEST", "COMPLETED")),
                         false))
+                .isEqualTo("测试中");
+        assertThat(RequirementStatusMachine.autoStatus(
+                        "待验收",
+                        List.of(new TaskSnapshot("IMPLEMENT", "COMPLETED"), new TaskSnapshot("TEST", "COMPLETED")),
+                        false))
                 .isEqualTo("待验收");
         assertThat(RequirementStatusMachine.autoStatus(
                         "测试中",
@@ -96,6 +101,9 @@ class RequirementStatusMachineTest {
         assertThat(RequirementStatusMachine.startBlockers("TEST", OPEN_GATES)).isEmpty();
         assertThat(RequirementStatusMachine.startBlockers("DOCS", OPEN_GATES)).isEmpty();
         assertThat(RequirementStatusMachine.startBlockers("REVIEW", OPEN_GATES)).isEmpty();
+        assertThat(RequirementStatusMachine.startBlockers("BUGFIX", OPEN_GATES, true)).hasSize(3);
+        assertThat(RequirementStatusMachine.startBlockers("BUGFIX", OPEN_GATES, true))
+                .allMatch(item -> item.contains("未绑定") || item.contains("尚未关联"));
         assertThat(READY_GATES.canStartImplementOrBugfix()).isTrue();
         assertThat(OPEN_GATES.canStartImplementOrBugfix()).isFalse();
     }

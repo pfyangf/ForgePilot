@@ -9,6 +9,7 @@ import com.forgepilot.execution.service.TaskService;
 import com.forgepilot.project.domain.AnalysisDraft;
 import com.forgepilot.project.domain.Project;
 import com.forgepilot.project.domain.Requirement;
+import com.forgepilot.project.artifact.SceneCatalog;
 import com.forgepilot.project.lifecycle.RequirementLifecycleService;
 import com.forgepilot.project.lifecycle.RequirementLifecycleService.LifecycleBundle;
 import com.forgepilot.project.lifecycle.RequirementStatusMachine;
@@ -102,6 +103,7 @@ public class RequirementService {
         requirement.setAcceptance(blankToNull(request.acceptance()));
         requirement.setPriority(request.priority() == null || request.priority().isBlank() ? "MEDIUM" : request.priority());
         requirement.setOwnerId(request.ownerId() == null || request.ownerId().isBlank() ? user.userId() : request.ownerId());
+        requirement.setSceneKey(SceneCatalog.normalizeScene(request.sceneKey()));
         requirement.setStatus("待分析");
         requirement.setStatusLocked(false);
         requirement.setCreatedBy(user.userId());
@@ -226,6 +228,7 @@ public class RequirementService {
                 projectName,
                 requirement.getCreatedBy(),
                 requirement.getOwnerId(),
+                SceneCatalog.normalizeScene(requirement.getSceneKey()),
                 requirement.getDescription() == null ? "" : requirement.getDescription(),
                 confirmed,
                 progress[0],
@@ -287,6 +290,7 @@ public class RequirementService {
             String projectName,
             String createdBy,
             String ownerId,
+            String sceneKey,
             String draft,
             boolean confirmed,
             int taskDone,

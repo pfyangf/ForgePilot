@@ -24,5 +24,7 @@ public class Requirement {
     private Boolean statusLocked;
     private String priority;
     private String ownerId;
+    private String sceneKey;
     private String createdBy;
 }
+

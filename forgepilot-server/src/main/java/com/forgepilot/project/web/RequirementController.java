@@ -5,6 +5,9 @@ import com.forgepilot.execution.service.TaskService.TaskDefaultsView;
 import com.forgepilot.execution.service.TaskService.TaskView;
 import com.forgepilot.project.lifecycle.RequirementLifecycleService.ReleasePlanView;
 import com.forgepilot.execution.web.CreateTaskRequest;
+import com.forgepilot.project.artifact.ArtifactFlowService;
+import com.forgepilot.project.artifact.ArtifactFlowService.ArtifactActionResult;
+import com.forgepilot.project.artifact.ArtifactFlowService.ArtifactBoardView;
 import com.forgepilot.project.lifecycle.RequirementLifecycleService;
 import com.forgepilot.project.lifecycle.RequirementLifecycleService.DefectView;
 import com.forgepilot.project.lifecycle.RequirementLifecycleService.DocumentView;
@@ -35,21 +38,65 @@ public class RequirementController {
     private final TaskService taskService;
     private final RequirementLifecycleService lifecycleService;
     private final PmoProposalService pmoProposalService;
+    private final ArtifactFlowService artifactFlowService;
 
     public RequirementController(
             RequirementService requirementService,
             TaskService taskService,
             RequirementLifecycleService lifecycleService,
-            PmoProposalService pmoProposalService) {
+            PmoProposalService pmoProposalService,
+            ArtifactFlowService artifactFlowService) {
         this.requirementService = requirementService;
         this.taskService = taskService;
         this.lifecycleService = lifecycleService;
         this.pmoProposalService = pmoProposalService;
+        this.artifactFlowService = artifactFlowService;
     }
 
     @GetMapping("/{requirementId}")
     public RequirementDetailView get(@PathVariable String requirementId) {
         return requirementService.get(AuthContext.require(), requirementId);
+    }
+
+    @GetMapping("/{requirementId}/artifact-board")
+    public ArtifactBoardView artifactBoard(@PathVariable String requirementId) {
+        return artifactFlowService.board(AuthContext.require(), requirementId);
+    }
+
+    @PostMapping("/{requirementId}/artifacts/{artifactKey}/generate")
+    public ArtifactActionResult generateArtifact(
+            @PathVariable String requirementId,
+            @PathVariable String artifactKey,
+            @RequestBody(required = false) ReviseArtifactRequest request) {
+        return artifactFlowService.generate(
+                AuthContext.require(),
+                requirementId,
+                artifactKey,
+                request == null ? new ReviseArtifactRequest("请根据已有内容生成可确认的草稿", null) : request);
+    }
+
+    @PostMapping("/{requirementId}/artifacts/{artifactKey}/revise")
+    public ArtifactActionResult reviseArtifact(
+            @PathVariable String requirementId,
+            @PathVariable String artifactKey,
+            @Valid @RequestBody ReviseArtifactRequest request) {
+        return artifactFlowService.revise(AuthContext.require(), requirementId, artifactKey, request);
+    }
+
+    @PostMapping("/{requirementId}/artifacts/{artifactKey}/save")
+    public ArtifactActionResult saveArtifact(
+            @PathVariable String requirementId,
+            @PathVariable String artifactKey,
+            @Valid @RequestBody SaveArtifactRequest request) {
+        return artifactFlowService.save(AuthContext.require(), requirementId, artifactKey, request);
+    }
+
+    @PostMapping("/{requirementId}/artifacts/{artifactKey}/confirm")
+    public ArtifactActionResult confirmArtifact(
+            @PathVariable String requirementId,
+            @PathVariable String artifactKey,
+            @RequestBody(required = false) @Valid ConfirmArtifactRequest request) {
+        return artifactFlowService.confirm(AuthContext.require(), requirementId, artifactKey, request);
     }
 
     @PostMapping("/{requirementId}/confirm-analysis")
