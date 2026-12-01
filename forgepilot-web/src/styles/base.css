@@ -1,4 +1,4 @@
-/* ForgePilot product themes. Dark is the default; html.light swaps in the light palette. */
+/* ForgePilot product themes. Light Apple white+blue is the default; html.dark keeps the brighter 科技蓝. */
 
 :root {
   --fp-sidebar-width: 208px;
@@ -89,7 +89,7 @@ html:not(.light) {
   --fp-shadow-dialog: 0 20px 50px rgba(8, 24, 48, 0.40);
   --fp-shadow-primary-btn: 0 6px 16px rgba(59, 140, 255, 0.42);
 
-  --el-color-primary: #3B8CFF;
+  --el-color-primary: #007AFF;
   --el-color-primary-light-3: #4C9FFF;
   --el-color-primary-light-5: #2F6FCB;
   --el-color-primary-light-7: #1F4E8F;
@@ -167,18 +167,18 @@ html:not(.light) {
 
 html.light {
   color-scheme: light;
-  --fp-color-bg: #F3F7FF;
-  --fp-color-html-bg: #EAF2FF;
-  --fp-color-surface: #ffffff;
-  --fp-color-surface-2: #E8F1FF;
-  --fp-color-ink: #1a2336;
-  --fp-color-text: #2c3548;
-  --fp-color-text-secondary: #5b657c;
-  --fp-color-muted: #7a8499;
-  --fp-color-border: rgba(15, 23, 42, 0.1);
-  --fp-color-primary: #3B8CFF;
-  --fp-color-primary-soft: rgba(59, 108, 240, 0.12);
-  --fp-color-primary-dark: #3b6cf0;
+  --fp-color-bg: #F5F5F7;
+  --fp-color-html-bg: #F5F5F7;
+  --fp-color-surface: #FFFFFF;
+  --fp-color-surface-2: #FAFAFC;
+  --fp-color-ink: #1D1D1F;
+  --fp-color-text: #1D1D1F;
+  --fp-color-text-secondary: #6E6E73;
+  --fp-color-muted: #6E6E73;
+  --fp-color-border: #D2D2D7;
+  --fp-color-primary: #007AFF;
+  --fp-color-primary-soft: rgba(0, 122, 255, 0.12);
+  --fp-color-primary-dark: #0071E3;
   --fp-color-success: #1aa36c;
   --fp-color-success-soft: rgba(26, 163, 108, 0.12);
   --fp-color-danger: #d9545c;
@@ -194,11 +194,11 @@ html.light {
   --fp-color-sidebar-border: rgba(15, 23, 42, 0.08);
   --fp-color-editor: #f7f8fc;
   --fp-color-editor-text: #1a2336;
-  --fp-color-link: #2F7AF0;
+  --fp-color-link: #0071E3;
   --fp-color-chip-bg: rgba(15, 23, 42, 0.04);
   --fp-color-chip-border: rgba(15, 23, 42, 0.1);
   --fp-color-chip-text: #2c3548;
-  --fp-color-code-req: #3b6cf0;
+  --fp-color-code-req: #0071E3;
   --fp-color-code-task: #178a5c;
   --fp-color-code-def: #c98a12;
   --fp-color-soft: rgba(15, 23, 42, 0.04);
@@ -209,10 +209,10 @@ html.light {
   --fp-color-header-btn-text: #2c3548;
   --fp-color-header-btn-hover: rgba(15, 23, 42, 0.06);
   --fp-color-header-btn-hover-text: #1a2336;
-  --fp-color-content-start: #f7f8fd;
-  --fp-color-glow-primary: rgba(76, 125, 255, 0.16);
+  --fp-color-content-start: #FFFFFF;
+  --fp-color-glow-primary: rgba(0, 122, 255, 0.10);
   --fp-color-glow-success: rgba(26, 163, 108, 0.08);
-  --fp-color-grid-line: rgba(76, 125, 255, 0.07);
+  --fp-color-grid-line: transparent;
   --fp-surface-gradient: linear-gradient(180deg, #ffffff, #f7f8fc);
   --fp-stat-gradient: linear-gradient(180deg, #ffffff, #f4f6fb);
   --fp-color-overlay: #ffffff;
@@ -231,18 +231,18 @@ html.light {
   --fp-color-help-border: rgba(15, 23, 42, 0.12);
   --fp-color-help-text: #5b657c;
   --fp-shadow: 0 10px 30px rgba(15, 23, 42, 0.08);
-  --fp-shadow-current: 0 0 0 4px rgba(76, 125, 255, 0.16), 0 10px 28px rgba(76, 125, 255, 0.16);
+  --fp-shadow-current: 0 0 0 4px rgba(0, 122, 255, 0.16), 0 10px 28px rgba(0, 122, 255, 0.14);
   --fp-shadow-card: 0 8px 24px rgba(15, 23, 42, 0.06);
   --fp-shadow-dialog: 0 20px 50px rgba(15, 23, 42, 0.16);
-  --fp-shadow-primary-btn: 0 6px 16px rgba(76, 125, 255, 0.28);
+  --fp-shadow-primary-btn: 0 6px 16px rgba(0, 122, 255, 0.28);
 
-  --el-color-primary: #3B8CFF;
+  --el-color-primary: #007AFF;
   --el-color-primary-light-3: #6b94ff;
   --el-color-primary-light-5: #a3bdff;
   --el-color-primary-light-7: #cdd9ff;
   --el-color-primary-light-8: #e1e9ff;
   --el-color-primary-light-9: rgba(76, 125, 255, 0.12);
-  --el-color-primary-dark-2: #3b6cf0;
+  --el-color-primary-dark-2: #0066D6;
   --el-color-success: #1aa36c;
   --el-color-success-light-3: #3dba86;
   --el-color-success-light-5: #7ed3ad;
@@ -278,17 +278,17 @@ html.light {
   --el-color-info-light-8: #e4e7ee;
   --el-color-info-light-9: rgba(91, 101, 124, 0.12);
   --el-color-info-dark-2: #3f4759;
-  --el-bg-color-page: #f3f5fb;
+  --el-bg-color-page: #F5F5F7;
   --el-bg-color: #ffffff;
   --el-bg-color-overlay: #ffffff;
-  --el-text-color-primary: #1a2336;
-  --el-text-color-regular: #2c3548;
-  --el-text-color-secondary: #5b657c;
+  --el-text-color-primary: #1D1D1F;
+  --el-text-color-regular: #1D1D1F;
+  --el-text-color-secondary: #6E6E73;
   --el-text-color-placeholder: #7a8499;
   --el-text-color-disabled: #9aa3b5;
   --el-border-color-darker: rgba(15, 23, 42, 0.18);
   --el-border-color-dark: rgba(15, 23, 42, 0.14);
-  --el-border-color: rgba(15, 23, 42, 0.12);
+  --el-border-color: #D2D2D7;
   --el-border-color-light: rgba(15, 23, 42, 0.1);
   --el-border-color-lighter: rgba(15, 23, 42, 0.08);
   --el-border-color-extra-light: rgba(15, 23, 42, 0.05);
@@ -1663,4 +1663,172 @@ a {
 .fp-markdown-body h3 {
   color: var(--fp-color-ink);
   margin: 0.8em 0 0.4em;
+}
+
+html.light .content {
+  background-image: none;
+  background-color: var(--fp-color-bg);
+}
+
+/* Prototype workbench (Apple white+blue operation UI) */
+.fp-proto {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-height: 0;
+}
+.fp-proto__workspace {
+  display: grid;
+  grid-template-columns: 240px minmax(0, 1fr) 360px;
+  gap: 12px;
+  min-height: 640px;
+}
+.fp-proto__rail,
+.fp-proto__preview,
+.fp-proto__thread {
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  background: var(--fp-color-surface);
+  border: 1px solid var(--fp-color-border);
+  border-radius: var(--fp-radius);
+  overflow: hidden;
+}
+.fp-proto__pane-head {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--fp-color-border);
+  background: var(--fp-color-surface-2);
+}
+.fp-proto__kicker {
+  font-size: 11px;
+  font-weight: 650;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--fp-color-muted);
+}
+.fp-proto__title { font-size: 13px; font-weight: 650; color: var(--fp-color-ink); }
+.fp-proto__tabs { display: flex; gap: 4px; }
+.fp-proto__tabs button,
+.fp-proto__versions button {
+  border: 0;
+  background: transparent;
+  color: var(--fp-color-text-secondary);
+  font: inherit;
+  font-size: 13px;
+  padding: 6px 10px;
+  border-radius: 8px;
+  cursor: pointer;
+}
+.fp-proto__tabs button.is-active,
+.fp-proto__versions button.is-active {
+  background: var(--fp-color-primary-soft);
+  color: var(--fp-color-primary-dark);
+  font-weight: 650;
+}
+.fp-proto__scroll { flex: 1 1 auto; overflow: auto; padding: 10px; }
+.fp-proto__page {
+  display: block;
+  width: 100%;
+  text-align: left;
+  border: 0;
+  background: transparent;
+  color: var(--fp-color-text-secondary);
+  font: inherit;
+  padding: 8px 10px;
+  border-radius: 8px;
+  cursor: pointer;
+}
+.fp-proto__page.is-active {
+  background: var(--fp-color-primary-soft);
+  color: var(--fp-color-ink);
+  font-weight: 650;
+}
+.fp-proto__asset-group { margin-bottom: 14px; }
+.fp-proto__asset-group h4 {
+  margin: 0 0 8px;
+  font-size: 12px;
+  color: var(--fp-color-muted);
+  font-weight: 650;
+}
+.fp-proto__asset-list { display: grid; grid-template-columns: 1fr; gap: 8px; }
+.fp-proto__asset {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  border: 1px solid var(--fp-color-border);
+  background: var(--fp-color-surface-2);
+  border-radius: 10px;
+  padding: 8px;
+  text-align: left;
+  font: inherit;
+  color: var(--fp-color-ink);
+  cursor: pointer;
+}
+.fp-proto__asset-insert {
+  display: none;
+  position: absolute;
+  inset: 0;
+  align-items: center;
+  justify-content: center;
+  border-radius: 10px;
+  background: #1D1D1F;
+  color: #fff;
+  font-size: 12px;
+  font-weight: 650;
+}
+.fp-proto__asset:hover .fp-proto__asset-insert { display: flex; }
+.fp-proto__asset:hover .fp-proto__asset-name { visibility: hidden; }
+.fp-proto__swatch {
+  width: 22px;
+  height: 22px;
+  border-radius: 6px;
+  border: 1px solid var(--fp-color-border);
+  flex: 0 0 auto;
+}
+.fp-proto__thumb { width: 28px; height: 28px; display: flex; align-items: center; justify-content: center; }
+.fp-proto__thumb svg { width: 22px; height: 22px; }
+.fp-proto__thumb-img { width: 42px; height: 28px; object-fit: cover; border-radius: 4px; }
+.fp-proto__asset-name { font-size: 13px; }
+.fp-proto__upload { display: flex; flex-direction: column; gap: 6px; margin-top: 8px; }
+.fp-proto__preview { min-width: 0; }
+.fp-proto__versions { display: flex; flex-wrap: wrap; gap: 4px; }
+.fp-proto__frame {
+  flex: 1 1 auto;
+  width: 100%;
+  min-height: 520px;
+  border: 0;
+  background: #fff;
+}
+.fp-proto__editor { padding: 10px; overflow: auto; }
+.fp-proto__messages { flex: 1 1 auto; overflow: auto; padding: 12px; display: flex; flex-direction: column; gap: 10px; }
+.fp-proto__msg { padding: 10px 12px; border-radius: 10px; background: var(--fp-color-surface-2); border: 1px solid var(--fp-color-border); }
+.fp-proto__msg.is-user { background: var(--fp-color-primary-soft); border-color: transparent; }
+.fp-proto__msg-role { font-size: 11px; font-weight: 650; color: var(--fp-color-muted); margin-bottom: 4px; }
+.fp-proto__msg-body { font-size: 13px; white-space: pre-wrap; color: var(--fp-color-ink); }
+.fp-proto__composer {
+  flex: 0 0 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+  border-top: 1px solid var(--fp-color-border);
+}
+.fp-proto .fp-artifact-bar {
+  position: sticky;
+  bottom: 0;
+  margin-top: 0;
+}
+@media (max-width: 1200px) {
+  .fp-proto__workspace {
+    grid-template-columns: 1fr;
+    min-height: 0;
+  }
+  .fp-proto__frame { min-height: 420px; }
 }

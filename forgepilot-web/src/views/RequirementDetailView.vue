@@ -53,7 +53,13 @@
       </div>
     </header>
 
-    <FlowBoard :current-stage="focusedKey" :status="board.status" :scene="board.sceneKey" @select="onSelectArtifact" />
+    <FlowBoard
+      :current-stage="focusedKey"
+      :status="board.status"
+      :scene="board.sceneKey"
+      :artifact-keys="board.scene?.artifactKeys"
+      @select="onSelectArtifact"
+    />
 
     <el-card class="block" shadow="never">
       <template #header>
@@ -70,7 +76,15 @@
         <span class="fp-bind-chip">发布到 {{ board.scene.releaseTargetBranch }}</span>
       </div>
 
-      <div v-if="isCoding" class="fp-artifact-doc">
+      <PrototypeWorkbench
+        v-if="isPrototype && focused"
+        :requirement-id="id"
+        :project-id="projectId"
+        :item="focused!"
+        @updated="onWorkbenchUpdated"
+      />
+
+      <div v-else-if="isCoding" class="fp-artifact-doc">
         <p>{{ board.coding?.caption || '编码完成后会出现 Draft PR。' }}</p>
         <p v-if="board.coding?.status">任务状态：{{ board.coding.status }} <span v-if="board.coding.taskCode" class="fp-code-chip">{{ board.coding.taskCode }}</span></p>
         <el-table v-if="board.coding?.pullRequests?.length" :data="board.coding.pullRequests" class="block">
@@ -118,7 +132,7 @@
       </div>
     </el-card>
 
-    <div v-if="showActionBar" class="fp-artifact-bar">
+    <div v-if="showActionBar && !isPrototype" class="fp-artifact-bar">
       <el-button v-if="focused?.editable" :type="editing ? 'success' : 'default'" :loading="saving" @click="toggleEdit">
         {{ editing ? '完成编辑' : '直接编辑' }}
       </el-button>
@@ -154,6 +168,7 @@ import DOMPurify from 'dompurify'
 import { marked } from 'marked'
 import BranchPill from '@/components/BranchPill.vue'
 import FlowBoard from '@/components/FlowBoard.vue'
+import PrototypeWorkbench from '@/components/PrototypeWorkbench.vue'
 import { apiFetch } from '@/api/http'
 import { confirmLabel, sceneName, type ArtifactKey } from '@/domain/artifacts'
 import { statusTone } from '@/domain/labels'
@@ -179,10 +194,21 @@ interface ArtifactItem {
   state: 'done' | 'current' | 'todo'
   title: string
   body: string
+  contentType?: string
   editable: boolean
   confirmable: boolean
   confirmLabel: string
   hint: string
+  workbench?: {
+    currentVersionNo?: number
+    source?: string
+    notice?: string
+    fallback?: boolean
+    html?: string
+    versions?: Array<{ versionNo: number; body?: string; current?: boolean; source?: string; notice?: string }>
+    messages?: Array<{ id: string; role: string; body: string; versionNo?: number }>
+    pages?: Array<{ id: string; label: string }>
+  } | null
 }
 
 interface ReleaseRepo {
@@ -205,6 +231,7 @@ interface ArtifactBoard {
     defaultRepositoryName?: string | null
     branchNamePreview: string
     releaseTargetBranch: string
+    artifactKeys?: string[]
   }
   current?: ArtifactItem
   artifacts: ArtifactItem[]
@@ -245,6 +272,7 @@ const focused = computed(() => board.value?.artifacts.find((item) => item.key ==
 const isCoding = computed(() => focused.value?.key === 'CODING_PR' || focused.value?.key === 'FIX_PR')
 const isTest = computed(() => focused.value?.key === 'TEST' || focused.value?.key === 'REGRESSION')
 const isRelease = computed(() => focused.value?.key === 'RELEASE')
+const isPrototype = computed(() => focused.value?.key === 'PROTOTYPE')
 const showActionBar = computed(() => Boolean(focused.value && (focused.value.confirmable || focused.value.editable)))
 const sceneLabel = computed(() => sceneName(board.value?.sceneKey))
 const previewHtml = computed(() => DOMPurify.sanitize(marked.parse(editBody.value || focused.value?.body || '') as string))
@@ -405,6 +433,17 @@ async function confirmCurrent() {
   } finally {
     saving.value = false
   }
+}
+
+function onWorkbenchUpdated(payload: { board: ArtifactBoard; notices?: string[] }) {
+  board.value = { ...(board.value || ({} as ArtifactBoard)), ...payload.board }
+  notices.value = payload.notices || payload.board.notices || []
+  if (payload.board.currentArtifactKey) {
+    focusedKey.value = payload.board.currentArtifactKey
+  }
+  const current = payload.board.artifacts.find((item) => item.key === (focusedKey.value || payload.board.currentArtifactKey))
+  editBody.value = current?.body || ''
+  editing.value = false
 }
 
 watch(

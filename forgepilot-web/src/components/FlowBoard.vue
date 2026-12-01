@@ -52,18 +52,23 @@
 
 <script setup lang="ts">
 import { computed } from 'vue'
-import { artifactBoardTitle, artifactGroups, type ArtifactKey } from '@/domain/artifacts'
+import { artifactBoardTitle, artifactGroups, artifactGroupsWithKeys, type ArtifactKey } from '@/domain/artifacts'
 
 const props = defineProps<{
   currentStage: string
   status?: string
   scene?: string
   title?: string
+  artifactKeys?: string[]
 }>()
 
 const emit = defineEmits<{ select: [stage: string] }>()
 
-const groups = computed(() => artifactGroups(props.scene, props.currentStage as ArtifactKey, props.status || ''))
+const groups = computed(() =>
+  props.artifactKeys?.length
+    ? artifactGroupsWithKeys(props.artifactKeys, props.currentStage as ArtifactKey, props.status || '')
+    : artifactGroups(props.scene, props.currentStage as ArtifactKey, props.status || ''),
+)
 const title = computed(() => props.title || artifactBoardTitle(props.status || '', props.currentStage))
 
 function edgeOf(key: string, index: number, artifacts: Array<{ key: string; state: string }>) {

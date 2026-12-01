@@ -14,10 +14,15 @@ import com.forgepilot.execution.web.CreateTaskRequest;
 import com.forgepilot.execution.web.RepoCheckoutBinding;
 import com.forgepilot.execution.web.TaskActionRequest;
 import com.forgepilot.project.artifact.SceneConfigService.SceneView;
+import com.forgepilot.project.asset.AssetLibraryService;
+import com.forgepilot.project.asset.PrototypeHtml;
 import com.forgepilot.project.domain.AnalysisDraft;
+import com.forgepilot.project.domain.AssetLibraryItem;
 import com.forgepilot.project.domain.Defect;
 import com.forgepilot.project.domain.Project;
 import com.forgepilot.project.domain.Requirement;
+import com.forgepilot.project.domain.RequirementArtifact;
+import com.forgepilot.project.domain.RequirementArtifactMessage;
 import com.forgepilot.project.lifecycle.RequirementLifecycleService;
 import com.forgepilot.project.lifecycle.RequirementLifecycleService.DocumentView;
 import com.forgepilot.project.lifecycle.RequirementLifecycleService.ReleasePlanView;
@@ -25,7 +30,10 @@ import com.forgepilot.project.lifecycle.RequirementLifecycleService.ReleaseRepoP
 import com.forgepilot.project.lifecycle.RequirementStatusMachine;
 import com.forgepilot.project.persistence.AnalysisDraftMapper;
 import com.forgepilot.project.persistence.DefectMapper;
+import com.forgepilot.project.persistence.RequirementArtifactMapper;
+import com.forgepilot.project.persistence.RequirementArtifactMessageMapper;
 import com.forgepilot.project.persistence.RequirementMapper;
+import com.forgepilot.project.web.InsertAssetRequest;
 import com.forgepilot.project.service.ProjectAccess;
 import com.forgepilot.project.service.RequirementService;
 import com.forgepilot.project.service.RequirementService.RequirementDetailView;
@@ -47,12 +55,15 @@ import com.forgepilot.system.service.GuidanceService.EffectiveItem;
 import com.forgepilot.system.web.GenerateDraftRequest;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneId;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Objects;
+import java.util.Set;
 import java.util.UUID;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
@@ -81,6 +92,9 @@ public class ArtifactFlowService {
     private final SceneConfigService sceneConfigService;
     private final GuidanceService guidanceService;
     private final ActivityLogRecorder activityLogRecorder;
+    private final RequirementArtifactMapper requirementArtifactMapper;
+    private final RequirementArtifactMessageMapper requirementArtifactMessageMapper;
+    private final AssetLibraryService assetLibraryService;
     private final TransactionTemplate transactionTemplate;
 
     public ArtifactFlowService(
@@ -99,6 +113,9 @@ public class ArtifactFlowService {
             SceneConfigService sceneConfigService,
             GuidanceService guidanceService,
             ActivityLogRecorder activityLogRecorder,
+            RequirementArtifactMapper requirementArtifactMapper,
+            RequirementArtifactMessageMapper requirementArtifactMessageMapper,
+            AssetLibraryService assetLibraryService,
             PlatformTransactionManager transactionManager) {
         this.requirementMapper = requirementMapper;
         this.analysisDraftMapper = analysisDraftMapper;
@@ -115,6 +132,9 @@ public class ArtifactFlowService {
         this.sceneConfigService = sceneConfigService;
         this.guidanceService = guidanceService;
         this.activityLogRecorder = activityLogRecorder;
+        this.requirementArtifactMapper = requirementArtifactMapper;
+        this.requirementArtifactMessageMapper = requirementArtifactMessageMapper;
+        this.assetLibraryService = assetLibraryService;
         this.transactionTemplate = new TransactionTemplate(transactionManager);
     }
 
@@ -128,7 +148,7 @@ public class ArtifactFlowService {
 
     public ArtifactActionResult save(AuthUser user, String requirementId, String artifactKey, SaveArtifactRequest request) {
         Requirement requirement = requireVisible(user, requirementId);
-        String key = normalizeKey(requirement, artifactKey);
+        String key = normalizeKey(user, requirement, artifactKey);
         if (request != null && notBlank(request.body())) {
             if (SceneCatalog.isSpecKey(key)) {
                 upsertDraft(user, requirement, request.body(), request.taskTitles());
@@ -138,6 +158,15 @@ public class ArtifactFlowService {
                         requirementId,
                         new SaveDocumentRequest(
                                 titleOr(request.title(), requirement.getTitle() + " 设计文档"), request.body()));
+            } else if (SceneCatalog.isVersionedKey(key)) {
+                persistVersion(
+                        user,
+                        requirement,
+                        key,
+                        request.body(),
+                        SceneCatalog.PROTOTYPE.equals(key) ? "text/html" : "text/markdown",
+                        "USER_EDIT",
+                        null);
             }
         }
         recordAction(user, requirement, "ARTIFACT_SAVE", "保存生成物：" + SceneCatalog.label(key));
@@ -147,7 +176,7 @@ public class ArtifactFlowService {
     public ArtifactActionResult revise(
             AuthUser user, String requirementId, String artifactKey, ReviseArtifactRequest request) {
         Requirement requirement = requireVisible(user, requirementId);
-        String key = normalizeKey(requirement, artifactKey);
+        String key = normalizeKey(user, requirement, artifactKey);
         String instruction = request == null ? "" : nullToEmpty(request.instruction()).trim();
         if (instruction.isBlank()) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "请先写一句修改意见");
@@ -155,20 +184,57 @@ public class ArtifactFlowService {
         String currentBody = notBlank(request == null ? null : request.body())
                 ? request.body()
                 : currentBody(requirement, key);
-        GeneratedText generated = generateText(user, requirement, key, instruction, currentBody);
+        if (SceneCatalog.isVersionedKey(key)) {
+            appendMessage(user, requirement, key, "user", instruction, currentVersionNo(requirement.getId(), key));
+        }
+        GeneratedText generated = generateForKey(user, requirement, key, instruction, currentBody);
         List<String> notices = new ArrayList<>();
         String body;
+        boolean persisted = false;
         if (!generated.ok()) {
             String reason = generated.error();
-            notices.add("未能按意见重新生成"
-                    + (notBlank(reason) ? "：" + reason : "")
-                    + "。已保留原稿。可检查项目绑定的模型，或改用直接编辑。");
-            body = currentBody;
+            if (SceneCatalog.PROTOTYPE.equals(key) && !notBlank(currentBody)) {
+                body = PrototypeHtml.fallback(requirement, assetsFor(user, requirement), reason);
+                persistVersion(user, requirement, key, body, "text/html", "FALLBACK", reason);
+                persisted = true;
+                notices.add("模型未能生成原型图"
+                        + (notBlank(reason) ? "：" + reason : "")
+                        + "。已整理一份可点击的本地草稿，请审阅或继续修改。");
+            } else if (SceneCatalog.VISUAL_DESIGN.equals(key) && !notBlank(currentBody)) {
+                body = fallbackVisualDesign(
+                        requirement,
+                        currentPrototypeHtml(requirement.getId()),
+                        conventionsFor(user, requirement),
+                        reason);
+                persistVersion(user, requirement, key, body, "text/markdown", "FALLBACK", reason);
+                persisted = true;
+                notices.add("模型未能生成设计稿"
+                        + (notBlank(reason) ? "：" + reason : "")
+                        + "。已根据已确认原型和适用规约整理一版本地草稿。");
+            } else {
+                body = currentBody;
+                notices.add("未能按意见重新生成"
+                        + (notBlank(reason) ? "：" + reason : "")
+                        + "。已保留原稿。可检查项目绑定的模型，或改用直接编辑。");
+            }
         } else {
             notices.add("生成物已按意见更新，确认后进入下一环节");
             body = generated.text();
         }
-        persistGenerated(user, requirement, key, body);
+        if (!persisted && generated.ok()) {
+            persistGenerated(user, requirement, key, body, null);
+        } else if (!persisted && !SceneCatalog.isVersionedKey(key)) {
+            persistGenerated(user, requirement, key, body, null);
+        }
+        if (SceneCatalog.isVersionedKey(key)) {
+            appendMessage(
+                    user,
+                    requirement,
+                    key,
+                    "system",
+                    notices.get(0),
+                    currentVersionNo(requirement.getId(), key));
+        }
         recordAction(user, requirement, "ARTIFACT_REVISE", "按意见更新生成物：" + SceneCatalog.label(key));
         return new ArtifactActionResult(board(user, requirementId), null, null, notices);
     }
@@ -176,41 +242,79 @@ public class ArtifactFlowService {
     public ArtifactActionResult generate(
             AuthUser user, String requirementId, String artifactKey, ReviseArtifactRequest request) {
         Requirement requirement = requireVisible(user, requirementId);
-        String key = normalizeKey(requirement, artifactKey);
+        String key = normalizeKey(user, requirement, artifactKey);
         String instruction = request != null && notBlank(request.instruction())
                 ? request.instruction().trim()
                 : defaultGenerateHint(key);
         String currentBody = currentBody(requirement, key);
-        GeneratedText generated = generateText(user, requirement, key, instruction, currentBody);
+        GeneratedText generated = generateForKey(user, requirement, key, instruction, currentBody);
         List<String> notices = new ArrayList<>();
         if (!generated.ok()) {
             String reasonSuffix = notBlank(generated.error()) ? "：" + generated.error() : "";
             if (!notBlank(currentBody)) {
-                String fallback = SceneCatalog.DESIGN.equals(key)
-                        ? fallbackDesign(requirement, currentBody, conventionsFor(user, requirement), generated.error())
-                        : fallbackSpec(requirement);
-                persistGenerated(user, requirement, key, fallback);
+                if (SceneCatalog.PROTOTYPE.equals(key)) {
+                    String fallback = PrototypeHtml.fallback(requirement, assetsFor(user, requirement), generated.error());
+                    persistVersion(user, requirement, key, fallback, "text/html", "FALLBACK", generated.error());
+                } else if (SceneCatalog.VISUAL_DESIGN.equals(key)) {
+                    String fallback = fallbackVisualDesign(
+                            requirement,
+                            currentPrototypeHtml(requirement.getId()),
+                            conventionsFor(user, requirement),
+                            generated.error());
+                    persistVersion(user, requirement, key, fallback, "text/markdown", "FALLBACK", generated.error());
+                } else if (SceneCatalog.DESIGN.equals(key)) {
+                    String fallback = fallbackDesign(requirement, currentBody, conventionsFor(user, requirement), generated.error());
+                    persistGenerated(user, requirement, key, fallback, generated.error());
+                } else {
+                    persistGenerated(user, requirement, key, fallbackSpec(requirement), generated.error());
+                }
                 notices.add("模型未能生成草稿" + reasonSuffix + "。已根据你填写的描述和适用规约整理一版本地草稿，可直接改或确认。");
             } else {
                 notices.add("未能自动生成" + reasonSuffix + "。已保留当前稿。可直接编辑，或在下面输入修改意见。");
             }
         } else {
-            persistGenerated(user, requirement, key, generated.text());
+            persistGenerated(user, requirement, key, generated.text(), null);
             notices.add("已按场景生成" + SceneCatalog.label(key) + "，请确认或修改。");
         }
+        return new ArtifactActionResult(board(user, requirementId), null, null, notices);
+    }
+
+    public ArtifactActionResult insertAsset(AuthUser user, String requirementId, InsertAssetRequest request) {
+        Requirement requirement = requireVisible(user, requirementId);
+        if (request == null || !notBlank(request.assetId())) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "请选择要插入的素材");
+        }
+        String html = currentBody(requirement, SceneCatalog.PROTOTYPE);
+        if (!notBlank(html)) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "还没有可写入的原型图，请先生成一版");
+        }
+        AssetLibraryItem item = assetLibraryService.requireInScope(user, requirement.getProjectId(), request.assetId());
+        var applied = assetLibraryService.apply(html, item);
+        List<String> notices = new ArrayList<>();
+        if (!applied.applied()) {
+            notices.add(applied.message() == null ? "当前原型不方便自动应用该素材，请改用直接编辑。" : applied.message());
+            return new ArtifactActionResult(board(user, requirementId), null, null, notices);
+        }
+        persistVersion(user, requirement, SceneCatalog.PROTOTYPE, applied.html(), "text/html", "ASSET", applied.message());
+        appendMessage(
+                user,
+                requirement,
+                SceneCatalog.PROTOTYPE,
+                "system",
+                applied.message(),
+                currentVersionNo(requirement.getId(), SceneCatalog.PROTOTYPE));
+        recordAction(user, requirement, "ARTIFACT_ASSET", "将素材「" + item.getName() + "」写入原型图");
+        notices.add(applied.message());
         return new ArtifactActionResult(board(user, requirementId), null, null, notices);
     }
 
     public ArtifactActionResult confirm(
             AuthUser user, String requirementId, String artifactKey, ConfirmArtifactRequest request) {
         Requirement requirement = requireVisible(user, requirementId);
-        String key = normalizeKey(requirement, artifactKey);
-        String current = SceneCatalog.currentKey(
-                requirement.getSceneKey(),
-                requirement.getStatus(),
-                hasWaitingApproval(requirementId),
-                hasStatus(requirementId, "OPEN", "IN_FIX"),
-                hasStatus(requirementId, "FIXED"));
+        String key = normalizeKey(user, requirement, artifactKey);
+        Project project = projectAccess.requireProjectMember(user, requirement.getProjectId());
+        List<String> keys = sceneConfigService.requireEnabled(project, requirement.getSceneKey()).artifactKeys();
+        String current = resolveCurrentKey(requirement, keys);
         if (!key.equals(current) && !isLookbackConfirm(requirement, key)) {
             throw new ResponseStatusException(
                     HttpStatus.BAD_REQUEST, "当前待确认的是「" + SceneCatalog.label(current) + "」，还不能确认这一步");
@@ -247,6 +351,12 @@ public class ArtifactFlowService {
         List<String> notices = new ArrayList<>();
         if (SceneCatalog.isSpecKey(key)) {
             return confirmSpec(user, requirement, request, notices);
+        }
+        if (SceneCatalog.PROTOTYPE.equals(key)) {
+            return confirmPrototype(user, requirement, request, notices);
+        }
+        if (SceneCatalog.VISUAL_DESIGN.equals(key)) {
+            return confirmVisualDesign(user, requirement, request, notices);
         }
         if (SceneCatalog.DESIGN.equals(key)) {
             return confirmDesign(user, requirement, request, notices);
@@ -301,15 +411,20 @@ public class ArtifactFlowService {
         latest = requireRequirement(requirement.getId());
         if (SceneCatalog.BUGFIX.equals(SceneCatalog.normalizeScene(latest.getSceneKey()))) {
             Defect defect = ensureDefect(user, latest, body);
+            String next = nextAfterSpec(sceneKeys(user, latest));
+            if (SceneCatalog.PROTOTYPE.equals(next)
+                    || SceneCatalog.VISUAL_DESIGN.equals(next)
+                    || SceneCatalog.DESIGN.equals(next)) {
+                return startNextAfterSpec(user, latest, body, next, notices);
+            }
             TaskView task = tryCreateCodingTask(user, latest, "BUGFIX", defect.getId(), request, notices);
             if (task != null) {
                 notices.add("缺陷说明已确认，正在按项目绑定启动修复。");
             }
             return new PendingStart(task == null ? null : task.id(), notices);
         }
-        ensureDesignDraft(user, latest, body, notices);
-        notices.add("需求说明已确认，正在生成设计文档。");
-        return new PendingStart(null, notices);
+        String next = nextAfterSpec(sceneKeys(user, latest));
+        return startNextAfterSpec(user, latest, body, next, notices);
     }
 
     private PendingStart confirmDesign(
@@ -447,11 +562,10 @@ public class ArtifactFlowService {
         boolean waitingApproval = tasks.stream().anyMatch(item -> "WAITING_APPROVAL".equals(item.status()));
         boolean openDefects = hasStatus(requirement.getId(), "OPEN", "IN_FIX");
         boolean fixedDefects = hasStatus(requirement.getId(), "FIXED");
+        List<String> keys = scene.artifactKeys();
         String currentKey = "已取消".equals(requirement.getStatus())
                 ? SceneCatalog.firstKey(requirement.getSceneKey())
-                : SceneCatalog.currentKey(
-                        requirement.getSceneKey(), requirement.getStatus(), waitingApproval, openDefects, fixedDefects);
-        List<String> keys = scene.artifactKeys();
+                : resolveCurrentKey(requirement, keys);
         int currentIdx = keys.indexOf(currentKey);
         if (currentIdx < 0) {
             currentIdx = 0;
@@ -468,7 +582,7 @@ public class ArtifactFlowService {
             } else if ("已取消".equals(requirement.getStatus()) && i != currentIdx) {
                 state = i < currentIdx ? "done" : "todo";
             }
-            items.add(toItem(requirement, detail, key, state, key.equals(currentKey) || "current".equals(state)));
+            items.add(toItem(requirement, detail, key, state, key.equals(currentKey) || "current".equals(state), keys));
         }
         List<ArtifactGroupView> groups = List.of(
                 groupOf("需求准备", items),
@@ -511,15 +625,24 @@ public class ArtifactFlowService {
     }
 
     private ArtifactItemView toItem(
-            Requirement requirement, RequirementDetailView detail, String key, String state, boolean fillBody) {
+            Requirement requirement,
+            RequirementDetailView detail,
+            String key,
+            String state,
+            boolean fillBody,
+            List<String> keys) {
         String title = SceneCatalog.label(key);
         String body = fillBody || "done".equals(state) || "current".equals(state) ? bodyFor(requirement, detail, key) : "";
         boolean current = "current".equals(state);
-        boolean editable = current && (SceneCatalog.isSpecKey(key) || SceneCatalog.DESIGN.equals(key));
+        boolean editable = current
+                && (SceneCatalog.isSpecKey(key)
+                        || SceneCatalog.DESIGN.equals(key)
+                        || SceneCatalog.isVersionedKey(key));
         boolean confirmable = current && !"已发布".equals(requirement.getStatus()) && !"已取消".equals(requirement.getStatus());
         if (SceneCatalog.RELEASE.equals(key) && !"已完成".equals(requirement.getStatus()) && !"已发布".equals(requirement.getStatus())) {
             confirmable = false;
         }
+        String contentType = SceneCatalog.PROTOTYPE.equals(key) ? "text/html" : "text/markdown";
         return new ArtifactItemView(
                 key,
                 title,
@@ -527,10 +650,12 @@ public class ArtifactFlowService {
                 state,
                 title,
                 body,
+                contentType,
                 editable,
                 confirmable,
-                SceneCatalog.confirmLabel(key),
-                hintFor(key, requirement.getStatus()));
+                confirmLabelFor(key, keys),
+                hintFor(key, requirement.getStatus()),
+                SceneCatalog.isVersionedKey(key) ? workbenchFor(requirement.getId(), key, body) : null);
     }
 
     private String bodyFor(Requirement requirement, RequirementDetailView detail, String key) {
@@ -545,6 +670,10 @@ public class ArtifactFlowService {
                     .map(DocumentView::body)
                     .findFirst()
                     .orElse("");
+        }
+        if (SceneCatalog.isVersionedKey(key)) {
+            RequirementArtifact current = currentArtifact(requirement.getId(), key);
+            return current == null ? "" : nullToEmpty(current.getBody());
         }
         return "";
     }
@@ -693,7 +822,7 @@ public class ArtifactFlowService {
         return rows.isEmpty() ? null : rows.get(0);
     }
 
-    private void persistGenerated(AuthUser user, Requirement requirement, String key, String body) {
+    private void persistGenerated(AuthUser user, Requirement requirement, String key, String body, String notice) {
         if (!notBlank(body)) {
             return;
         }
@@ -702,6 +831,10 @@ public class ArtifactFlowService {
         } else if (SceneCatalog.DESIGN.equals(key)) {
             lifecycleService.saveDesignDocument(
                     user, requirement.getId(), new SaveDocumentRequest(requirement.getTitle() + " 设计文档", body));
+        } else if (SceneCatalog.PROTOTYPE.equals(key)) {
+            persistVersion(user, requirement, key, body, "text/html", notice != null ? "FALLBACK" : "MODEL", notice);
+        } else if (SceneCatalog.VISUAL_DESIGN.equals(key)) {
+            persistVersion(user, requirement, key, body, "text/markdown", notice != null ? "FALLBACK" : "MODEL", notice);
         }
     }
 
@@ -734,6 +867,8 @@ public class ArtifactFlowService {
             AuthUser user, Requirement requirement, String key, String instruction, String currentBody) {
         String scene = switch (key) {
             case SceneCatalog.DESIGN -> "DESIGN_REWRITE";
+            case SceneCatalog.PROTOTYPE -> "PROTOTYPE_HTML";
+            case SceneCatalog.VISUAL_DESIGN -> "VISUAL_DESIGN";
             case SceneCatalog.ACCEPTANCE -> "ACCEPTANCE";
             case SceneCatalog.RELEASE -> "RELEASE_NOTES";
             case SceneCatalog.TEST, SceneCatalog.REGRESSION -> "TEST_POINTS";
@@ -784,6 +919,10 @@ public class ArtifactFlowService {
         }
         if (SceneCatalog.DESIGN.equals(key)) {
             return currentDocumentBody(requirement.getId());
+        }
+        if (SceneCatalog.isVersionedKey(key)) {
+            RequirementArtifact current = currentArtifact(requirement.getId(), key);
+            return current == null ? null : current.getBody();
         }
         return "";
     }
@@ -842,17 +981,13 @@ public class ArtifactFlowService {
         return requirement;
     }
 
-    private String normalizeKey(Requirement requirement, String artifactKey) {
+    private String normalizeKey(AuthUser user, Requirement requirement, String artifactKey) {
         String key = artifactKey == null ? "" : artifactKey.trim().toUpperCase(Locale.ROOT);
         if (!SceneCatalog.ALL_KEYS.contains(key)) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "未知的生成物");
         }
-        List<String> allowed = SceneCatalog.defaultKeys(requirement.getSceneKey());
-        // allow configured order too
-        if (!allowed.contains(key) && !SceneCatalog.defaultKeys(requirement.getSceneKey()).contains(key)) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "当前场景不包含该生成物");
-        }
-        if (!SceneCatalog.defaultKeys(requirement.getSceneKey()).contains(key)) {
+        List<String> allowed = new ArrayList<>(sceneKeys(user, requirement));
+        if (!allowed.contains(key)) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "当前场景不包含该生成物");
         }
         return key;
@@ -912,6 +1047,8 @@ public class ArtifactFlowService {
     private static String hintFor(String key, String status) {
         return switch (key) {
             case SceneCatalog.REQUIREMENT, SceneCatalog.DEFECT -> "系统已按场景生成说明。确认即可进入下一环节；要改就直接改原文，或在下面写一句修改意见。";
+            case SceneCatalog.PROTOTYPE -> "确认原型图后将进入设计稿，不会开始编码，也不会自动合并。可用对话继续改，或直接编辑 HTML。";
+            case SceneCatalog.VISUAL_DESIGN -> "确认设计稿后将进入设计文档，不会开始编码。";
             case SceneCatalog.DESIGN -> "确认后将按项目已绑定的工具和仓库自动开始编码，不用再单独创建任务。";
             case SceneCatalog.CODING_PR, SceneCatalog.FIX_PR -> "编码完成后会出现 Draft PR。确认不会自动合并。";
             case SceneCatalog.TEST, SceneCatalog.REGRESSION -> "请确认测试结果。未通过时不会进入验收。";
@@ -924,6 +1061,8 @@ public class ArtifactFlowService {
     private static String defaultGenerateHint(String key) {
         return switch (key) {
             case SceneCatalog.DESIGN -> "请根据需求说明和适用规约写一份可直接确认的设计文档，必须包含：背景与目标、功能说明与页面结构、交互说明、技术方案、数据与校验、规范与约束、验收标准。规范与约束需写入适用的平台/租户/本项目规约，并补充与本需求相关的界面、代码和测试规范。不要只重复需求原文，不要编造仓库或分支名。";
+            case SceneCatalog.PROTOTYPE -> "请根据需求说明和素材库输出一份完整可点击的单文件 HTML 原型。使用苹果科技白+蓝，蓝色只做强调。不要编造仓库或分支名。";
+            case SceneCatalog.VISUAL_DESIGN -> "请根据已确认的原型、需求说明和适用规约写一份可直接确认的设计稿，包含设计目标、页面结构、视觉规范、组件与状态、与原型的对应关系和规范与约束。不要编造仓库或分支名。";
             case SceneCatalog.DEFECT -> "请把缺陷现象、复现步骤和期望结果写清楚，便于直接开始修复。";
             default -> "请根据用户填写的标题和描述，生成结构清楚、可直接确认的需求说明。";
         };
@@ -1075,6 +1214,507 @@ public class ArtifactFlowService {
         return null;
     }
 
+
+    private PendingStart startNextAfterSpec(
+            AuthUser user, Requirement requirement, String specBody, String next, List<String> notices) {
+        if (SceneCatalog.PROTOTYPE.equals(next)) {
+            ensurePrototypeDraft(user, requirement, specBody, notices);
+            notices.add("需求说明已确认，正在生成原型图。确认原型图后才会进入设计稿，不会开始编码。");
+            return new PendingStart(null, notices);
+        }
+        if (SceneCatalog.VISUAL_DESIGN.equals(next)) {
+            ensureVisualDesignDraft(user, requirement, notices);
+            notices.add("需求说明已确认，正在生成设计稿。确认后才会进入设计文档，不会开始编码。");
+            return new PendingStart(null, notices);
+        }
+        ensureDesignDraft(user, requirement, specBody, notices);
+        notices.add("需求说明已确认，正在生成设计文档。");
+        return new PendingStart(null, notices);
+    }
+
+    private PendingStart confirmPrototype(
+            AuthUser user, Requirement requirement, ConfirmArtifactRequest request, List<String> notices) {
+        String body = request != null && notBlank(request.body())
+                ? request.body()
+                : currentBody(requirement, SceneCatalog.PROTOTYPE);
+        if (!notBlank(body)) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "请先生成或完善原型图再确认");
+        }
+        RequirementArtifact current = currentArtifact(requirement.getId(), SceneCatalog.PROTOTYPE);
+        if (current == null || !body.equals(current.getBody())) {
+            persistVersion(user, requirement, SceneCatalog.PROTOTYPE, body, "text/html", "USER_EDIT", null);
+        }
+        markConfirmed(user, requirement.getId(), SceneCatalog.PROTOTYPE);
+        List<String> keys = sceneKeys(user, requirement);
+        String next = SceneCatalog.nextKey(keys, SceneCatalog.PROTOTYPE);
+        if (SceneCatalog.VISUAL_DESIGN.equals(next) || (next == null && keys.contains(SceneCatalog.VISUAL_DESIGN))) {
+            ensureVisualDesignDraft(user, requireRequirement(requirement.getId()), notices);
+            notices.add("原型图已确认，正在生成设计稿。确认设计稿后才会进入设计文档，不会开始编码。");
+        } else if (SceneCatalog.DESIGN.equals(next) || keys.contains(SceneCatalog.DESIGN)) {
+            ensureDesignDraft(user, requireRequirement(requirement.getId()), currentBody(requirement, SceneCatalog.firstKey(requirement.getSceneKey())), notices);
+            notices.add("原型图已确认，正在生成设计文档。确认设计文档后才会开始编码。");
+        } else {
+            notices.add("原型图已确认。当前场景没有后续的设计稿或设计文档。");
+        }
+        return new PendingStart(null, notices);
+    }
+
+    private PendingStart confirmVisualDesign(
+            AuthUser user, Requirement requirement, ConfirmArtifactRequest request, List<String> notices) {
+        String body = request != null && notBlank(request.body())
+                ? request.body()
+                : currentBody(requirement, SceneCatalog.VISUAL_DESIGN);
+        if (!notBlank(body)) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "请先完善设计稿再确认");
+        }
+        RequirementArtifact current = currentArtifact(requirement.getId(), SceneCatalog.VISUAL_DESIGN);
+        if (current == null || !body.equals(current.getBody())) {
+            persistVersion(user, requirement, SceneCatalog.VISUAL_DESIGN, body, "text/markdown", "USER_EDIT", null);
+        }
+        markConfirmed(user, requirement.getId(), SceneCatalog.VISUAL_DESIGN);
+        ensureDesignDraft(user, requireRequirement(requirement.getId()), designSourceFor(requirement, body), notices);
+        notices.add("设计稿已确认，正在生成设计文档。确认设计文档后才会按绑定的工具和仓库开始编码。");
+        return new PendingStart(null, notices);
+    }
+
+    private void ensurePrototypeDraft(AuthUser user, Requirement requirement, String specBody, List<String> notices) {
+        if (currentArtifact(requirement.getId(), SceneCatalog.PROTOTYPE) != null) {
+            return;
+        }
+        GeneratedText generated = generateForKey(
+                user, requirement, SceneCatalog.PROTOTYPE, defaultGenerateHint(SceneCatalog.PROTOTYPE), specBody);
+        if (!generated.ok()) {
+            String fallback = PrototypeHtml.fallback(requirement, assetsFor(user, requirement), generated.error());
+            persistVersion(user, requirement, SceneCatalog.PROTOTYPE, fallback, "text/html", "FALLBACK", generated.error());
+            notices.add("模型未能生成原型图"
+                    + (notBlank(generated.error()) ? "：" + generated.error() : "")
+                    + "。已整理一份可点击的本地草稿，请审阅或继续修改。");
+            appendMessage(user, requirement, SceneCatalog.PROTOTYPE, "system", notices.get(notices.size() - 1), 1);
+            return;
+        }
+        persistVersion(user, requirement, SceneCatalog.PROTOTYPE, generated.text(), "text/html", "MODEL", null);
+        appendMessage(user, requirement, SceneCatalog.PROTOTYPE, "system", "已根据需求说明生成第 1 版原型图，可继续用对话修改。", 1);
+    }
+
+    private void ensureVisualDesignDraft(AuthUser user, Requirement requirement, List<String> notices) {
+        if (currentArtifact(requirement.getId(), SceneCatalog.VISUAL_DESIGN) != null) {
+            return;
+        }
+        String prototype = currentPrototypeHtml(requirement.getId());
+        GeneratedText generated = generateForKey(
+                user,
+                requirement,
+                SceneCatalog.VISUAL_DESIGN,
+                defaultGenerateHint(SceneCatalog.VISUAL_DESIGN),
+                prototype);
+        if (!generated.ok()) {
+            String fallback = fallbackVisualDesign(requirement, prototype, conventionsFor(user, requirement), generated.error());
+            persistVersion(user, requirement, SceneCatalog.VISUAL_DESIGN, fallback, "text/markdown", "FALLBACK", generated.error());
+            notices.add("模型未能生成设计稿"
+                    + (notBlank(generated.error()) ? "：" + generated.error() : "")
+                    + "。已根据已确认原型和适用规约整理一版本地草稿。");
+            return;
+        }
+        persistVersion(user, requirement, SceneCatalog.VISUAL_DESIGN, generated.text(), "text/markdown", "MODEL", null);
+    }
+
+    private GeneratedText generateForKey(
+            AuthUser user, Requirement requirement, String key, String instruction, String currentBody) {
+        String enriched = enrichInstruction(user, requirement, key, instruction, currentBody);
+        GeneratedText generated = generateText(user, requirement, key, enriched, currentBody);
+        if (!generated.ok()) {
+            return generated;
+        }
+        if (SceneCatalog.PROTOTYPE.equals(key)) {
+            String html = PrototypeHtml.extractHtml(generated.text());
+            if (!notBlank(html)) {
+                return GeneratedText.failed("模型没有返回可用的 HTML 原型");
+            }
+            return GeneratedText.ok(html);
+        }
+        return generated;
+    }
+
+    private String enrichInstruction(
+            AuthUser user, Requirement requirement, String key, String instruction, String currentBody) {
+        StringBuilder out = new StringBuilder();
+        if (SceneCatalog.PROTOTYPE.equals(key) || SceneCatalog.VISUAL_DESIGN.equals(key)) {
+            out.append("视觉令牌：页面 #F5F5F7，表面 #FFFFFF / #FAFAFC，分割线 #D2D2D7，文字 #1D1D1F / #6E6E73，主色 #007AFF，链接 #0071E3，悬停 #0A84FF。蓝色只做强调，不要铺满整页。不要编造仓库名或分支名。\n");
+            out.append(assetLibraryService.digest(assetsFor(user, requirement))).append("\n");
+        }
+        if (SceneCatalog.VISUAL_DESIGN.equals(key)) {
+            String prototype = currentPrototypeHtml(requirement.getId());
+            if (notBlank(prototype)) {
+                out.append("已确认或当前的原型 HTML：\n").append(truncate(prototype, 12000)).append("\n");
+            }
+        }
+        out.append(instruction == null ? "" : instruction);
+        if (SceneCatalog.PROTOTYPE.equals(key) && notBlank(currentBody)) {
+            out.append("\n请在当前 HTML 上做增量修改，并输出完整的单文件 HTML。");
+        }
+        return out.toString();
+    }
+
+    private List<AssetLibraryItem> assetsFor(AuthUser user, Requirement requirement) {
+        try {
+            return assetLibraryService.listItems(user, requirement.getProjectId());
+        } catch (RuntimeException ex) {
+            log.warn("加载素材库失败 project={}: {}", requirement.getProjectId(), messageOf(ex));
+            return List.of();
+        }
+    }
+
+    private String resolveCurrentKey(Requirement requirement, List<String> keys) {
+        String status = requirement.getStatus();
+        if ("待分析".equals(status) || "待需求评审".equals(status) || status == null) {
+            return keys == null || keys.isEmpty() ? SceneCatalog.firstKey(requirement.getSceneKey()) : keys.get(0);
+        }
+        if ("待开发".equals(status) || "开发中".equals(status)) {
+            return firstPresent(keys, SceneCatalog.BUGFIX.equals(SceneCatalog.normalizeScene(requirement.getSceneKey()))
+                    ? SceneCatalog.FIX_PR
+                    : SceneCatalog.CODING_PR);
+        }
+        if ("测试中".equals(status)) {
+            return firstPresent(
+                    keys,
+                    SceneCatalog.BUGFIX.equals(SceneCatalog.normalizeScene(requirement.getSceneKey()))
+                            ? SceneCatalog.REGRESSION
+                            : SceneCatalog.TEST);
+        }
+        if ("待验收".equals(status)) {
+            return firstPresent(keys, SceneCatalog.ACCEPTANCE);
+        }
+        if ("已完成".equals(status) || "已发布".equals(status)) {
+            return firstPresent(keys, SceneCatalog.RELEASE);
+        }
+        if ("设计中".equals(status) || "待设计评审".equals(status)) {
+            return resolveDesignPhaseKey(requirement, keys, status);
+        }
+        return keys == null || keys.isEmpty() ? SceneCatalog.firstKey(requirement.getSceneKey()) : keys.get(0);
+    }
+
+    private String resolveDesignPhaseKey(Requirement requirement, List<String> keys, String status) {
+        if (SceneCatalog.BUGFIX.equals(SceneCatalog.normalizeScene(requirement.getSceneKey()))) {
+            if (keys != null) {
+                for (String key : keys) {
+                    if (SceneCatalog.PROTOTYPE.equals(key)
+                            || SceneCatalog.VISUAL_DESIGN.equals(key)
+                            || SceneCatalog.DESIGN.equals(key)
+                            || SceneCatalog.DEFECT.equals(key)) {
+                        if (SceneCatalog.DEFECT.equals(key)) {
+                            continue;
+                        }
+                        if (SceneCatalog.isVersionedKey(key) && !isConfirmed(requirement.getId(), key)) {
+                            return key;
+                        }
+                        if (SceneCatalog.DESIGN.equals(key)) {
+                            return key;
+                        }
+                    }
+                }
+            }
+            return SceneCatalog.DEFECT;
+        }
+        boolean hasPrototype = currentArtifact(requirement.getId(), SceneCatalog.PROTOTYPE) != null;
+        boolean hasDesign = currentDocumentBody(requirement.getId()) != null;
+        boolean legacy = hasDesign && !hasPrototype;
+        if (legacy || "待设计评审".equals(status)) {
+            return firstPresent(keys, SceneCatalog.DESIGN);
+        }
+        List<String> walk = keys == null || keys.isEmpty() ? SceneCatalog.FEATURE_KEYS : keys;
+        for (String key : walk) {
+            if (SceneCatalog.isSpecKey(key)) {
+                continue;
+            }
+            if (SceneCatalog.PROTOTYPE.equals(key) && !isConfirmed(requirement.getId(), key)) {
+                return SceneCatalog.PROTOTYPE;
+            }
+            if (SceneCatalog.VISUAL_DESIGN.equals(key) && !isConfirmed(requirement.getId(), key)) {
+                return SceneCatalog.VISUAL_DESIGN;
+            }
+            if (SceneCatalog.DESIGN.equals(key)) {
+                return SceneCatalog.DESIGN;
+            }
+        }
+        return firstPresent(keys, SceneCatalog.DESIGN);
+    }
+
+    private String firstPresent(List<String> keys, String wanted) {
+        if (keys != null && keys.contains(wanted)) {
+            return wanted;
+        }
+        return wanted;
+    }
+
+    private String nextAfterSpec(List<String> keys) {
+        if (keys == null || keys.isEmpty()) {
+            return SceneCatalog.PROTOTYPE;
+        }
+        for (String key : keys) {
+            if (SceneCatalog.isSpecKey(key)) {
+                continue;
+            }
+            return key;
+        }
+        return SceneCatalog.DESIGN;
+    }
+
+    private List<String> sceneKeys(AuthUser user, Requirement requirement) {
+        Project project = projectAccess.requireProjectMember(user, requirement.getProjectId());
+        return sceneConfigService.requireEnabled(project, requirement.getSceneKey()).artifactKeys();
+    }
+
+    private void persistVersion(
+            AuthUser user,
+            Requirement requirement,
+            String key,
+            String body,
+            String contentType,
+            String source,
+            String notice) {
+        if (!notBlank(body)) {
+            return;
+        }
+        List<RequirementArtifact> existing = artifacts(requirement.getId(), key);
+        int nextVersion = existing.stream()
+                .map(RequirementArtifact::getVersionNo)
+                .filter(item -> item != null)
+                .max(Integer::compareTo)
+                .orElse(0)
+                + 1;
+        for (RequirementArtifact row : existing) {
+            if (Boolean.TRUE.equals(row.getCurrentFlag())) {
+                row.setCurrentFlag(false);
+                requirementArtifactMapper.updateById(row);
+            }
+        }
+        RequirementArtifact row = new RequirementArtifact();
+        row.setId(java.util.UUID.randomUUID().toString());
+        row.setRequirementId(requirement.getId());
+        row.setArtifactKey(key);
+        row.setVersionNo(nextVersion);
+        row.setTitle(SceneCatalog.label(key) + " 第" + nextVersion + "版");
+        row.setBody(body);
+        row.setContentType(contentType);
+        row.setCurrentFlag(true);
+        row.setSource(source == null ? "MODEL" : source);
+        row.setNotice(notice);
+        row.setCreatedBy(user.userId());
+        row.setCreatedAt(Instant.now());
+        requirementArtifactMapper.insert(row);
+    }
+
+    private void markConfirmed(AuthUser user, String requirementId, String key) {
+        RequirementArtifact current = currentArtifact(requirementId, key);
+        if (current == null) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "还没有可确认的" + SceneCatalog.label(key));
+        }
+        current.setConfirmedAt(Instant.now());
+        current.setConfirmedBy(user.userId());
+        requirementArtifactMapper.updateById(current);
+    }
+
+    private void appendMessage(
+            AuthUser user, Requirement requirement, String key, String role, String body, Integer versionNo) {
+        if (!notBlank(body)) {
+            return;
+        }
+        RequirementArtifactMessage message = new RequirementArtifactMessage();
+        message.setId(java.util.UUID.randomUUID().toString());
+        message.setRequirementId(requirement.getId());
+        message.setArtifactKey(key);
+        message.setVersionNo(versionNo);
+        message.setRole(role);
+        message.setBody(body);
+        message.setCreatedBy(user == null ? null : user.userId());
+        message.setCreatedAt(Instant.now());
+        requirementArtifactMessageMapper.insert(message);
+    }
+
+    private List<RequirementArtifact> artifacts(String requirementId, String key) {
+        return requirementArtifactMapper.selectList(new LambdaQueryWrapper<RequirementArtifact>()
+                .eq(RequirementArtifact::getRequirementId, requirementId)
+                .eq(RequirementArtifact::getArtifactKey, key)
+                .orderByAsc(RequirementArtifact::getVersionNo))
+                .stream()
+                .filter(item -> requirementId.equals(item.getRequirementId()) && key.equals(item.getArtifactKey()))
+                .sorted((a, b) -> Integer.compare(
+                        a.getVersionNo() == null ? 0 : a.getVersionNo(),
+                        b.getVersionNo() == null ? 0 : b.getVersionNo()))
+                .toList();
+    }
+
+    private RequirementArtifact currentArtifact(String requirementId, String key) {
+        return artifacts(requirementId, key).stream()
+                .filter(item -> Boolean.TRUE.equals(item.getCurrentFlag()))
+                .reduce((first, second) -> second)
+                .orElse(null);
+    }
+
+    private Integer currentVersionNo(String requirementId, String key) {
+        RequirementArtifact current = currentArtifact(requirementId, key);
+        return current == null ? null : current.getVersionNo();
+    }
+
+    private String currentPrototypeHtml(String requirementId) {
+        RequirementArtifact current = currentArtifact(requirementId, SceneCatalog.PROTOTYPE);
+        return current == null ? null : current.getBody();
+    }
+
+    private boolean isConfirmed(String requirementId, String key) {
+        return artifacts(requirementId, key).stream().anyMatch(item -> item.getConfirmedAt() != null);
+    }
+
+    private PrototypeWorkbenchView workbenchFor(String requirementId, String key, String body) {
+        List<RequirementArtifact> rows = artifacts(requirementId, key);
+        RequirementArtifact current = rows.stream()
+                .filter(item -> Boolean.TRUE.equals(item.getCurrentFlag()))
+                .reduce((first, second) -> second)
+                .orElse(rows.isEmpty() ? null : rows.get(rows.size() - 1));
+        List<ArtifactVersionView> versions = rows.stream()
+                .map(item -> new ArtifactVersionView(
+                        item.getVersionNo(),
+                        item.getTitle(),
+                        item.getSource(),
+                        item.getNotice(),
+                        item.getCreatedAt(),
+                        Boolean.TRUE.equals(item.getCurrentFlag()),
+                        item.getConfirmedAt() != null,
+                        item.getBody()))
+                .toList();
+        List<ArtifactMessageView> messages = requirementArtifactMessageMapper
+                .selectList(new LambdaQueryWrapper<RequirementArtifactMessage>()
+                        .eq(RequirementArtifactMessage::getRequirementId, requirementId)
+                        .eq(RequirementArtifactMessage::getArtifactKey, key)
+                        .orderByAsc(RequirementArtifactMessage::getCreatedAt))
+                .stream()
+                .filter(item -> requirementId.equals(item.getRequirementId()) && key.equals(item.getArtifactKey()))
+                .map(item -> new ArtifactMessageView(
+                        item.getId(),
+                        item.getRole(),
+                        item.getBody(),
+                        item.getVersionNo(),
+                        item.getCreatedAt()))
+                .toList();
+        String html = current == null ? body : current.getBody();
+        String source = current == null ? null : current.getSource();
+        String notice = current == null ? null : current.getNotice();
+        return new PrototypeWorkbenchView(
+                current == null ? null : current.getVersionNo(),
+                source,
+                notice,
+                "FALLBACK".equals(source),
+                html,
+                versions,
+                messages,
+                SceneCatalog.PROTOTYPE.equals(key) ? PrototypeHtml.listPages(html) : List.of());
+    }
+
+    private static String confirmLabelFor(String key, List<String> keys) {
+        String next = SceneCatalog.nextKey(keys, key);
+        if (SceneCatalog.REQUIREMENT.equals(key)) {
+            if (SceneCatalog.PROTOTYPE.equals(next)) {
+                return "确认需求说明，进入原型图";
+            }
+            if (SceneCatalog.VISUAL_DESIGN.equals(next)) {
+                return "确认需求说明，进入设计稿";
+            }
+            if (SceneCatalog.DESIGN.equals(next) || next == null) {
+                return "确认需求说明，生成设计文档";
+            }
+        }
+        if (SceneCatalog.DEFECT.equals(key)) {
+            if (SceneCatalog.PROTOTYPE.equals(next)) {
+                return "确认缺陷说明，进入原型图";
+            }
+            if (SceneCatalog.DESIGN.equals(next)) {
+                return "确认缺陷说明，生成设计文档";
+            }
+        }
+        if (SceneCatalog.PROTOTYPE.equals(key) && SceneCatalog.DESIGN.equals(next)) {
+            return "确认原型图，进入设计文档";
+        }
+        return SceneCatalog.confirmLabel(key);
+    }
+
+    private String designSourceFor(Requirement requirement, String visualBody) {
+        StringBuilder out = new StringBuilder();
+        String spec = currentBody(requirement, SceneCatalog.firstKey(requirement.getSceneKey()));
+        if (notBlank(spec)) {
+            out.append("需求说明：\n").append(spec).append("\n\n");
+        }
+        if (notBlank(visualBody)) {
+            out.append("已确认设计稿：\n").append(visualBody).append("\n\n");
+        }
+        String prototype = currentPrototypeHtml(requirement.getId());
+        if (notBlank(prototype)) {
+            out.append("已确认原型（节选）：\n").append(truncate(prototype, 8000)).append("\n");
+        }
+        return out.toString();
+    }
+
+    static String fallbackVisualDesign(
+            Requirement requirement, String prototypeHtml, List<com.forgepilot.system.service.GuidanceService.EffectiveItem> conventions, String failureReason) {
+        StringBuilder out = new StringBuilder();
+        out.append("# ").append(requirement.getTitle()).append(" 设计稿\n\n");
+        if (notBlank(failureReason)) {
+            out.append("> 这是本地整理的设计稿草稿，因为模型未能生成：")
+                    .append(failureReason.trim())
+                    .append("。请审阅、补全后确认，或按意见重新生成。\n\n");
+        } else {
+            out.append("> 这是本地整理的设计稿草稿，请审阅后确认。\n\n");
+        }
+        out.append("## 设计目标\n\n");
+        out.append("把「").append(requirement.getTitle()).append("」做成可直接对照实现的视觉与交互说明，并与已确认原型保持一致。\n\n");
+        out.append("## 页面结构\n\n");
+        if (notBlank(prototypeHtml)) {
+            out.append("以下页面来自已确认的原型：\n\n");
+            for (var page : PrototypeHtml.listPages(prototypeHtml)) {
+                out.append("- ").append(page.label()).append("（#").append(page.id()).append("）\n");
+            }
+            out.append("\n");
+        } else {
+            out.append("- 主页面应区分默认态、输入中和结果展示。\n\n");
+        }
+        out.append("## 视觉规范\n\n");
+        out.append("- 页面背景 #F5F5F7，卡片与输入表面 #FFFFFF / #FAFAFC，分割线 #D2D2D7。\n");
+        out.append("- 主文字 #1D1D1F，次要文字 #6E6E73。\n");
+        out.append("- 主色 #007AFF，链接 #0071E3，悬停 #0A84FF。蓝色只做强调，不要铺满整页。\n");
+        out.append("- 圆角 8–12px，主按钮高度 36px，可键盘完成关键操作。\n\n");
+        out.append("## 组件与状态\n\n");
+        out.append("- 主键按钮、输入框、结果表格要有默认、悬停、禁用和错误提示状态。\n");
+        out.append("- 优先使用素材库中的品牌色、标识和组件样式，不要另起一套视觉。\n\n");
+        out.append("## 与已确认原型的对应关系\n\n");
+        if (notBlank(prototypeHtml)) {
+            out.append("设计稿应保持原型中的页面分区、主操作和结果展示，仅提高保真度，不擅自改掉已确认的交互。\n\n");
+        } else {
+            out.append("尚未读到已确认原型，请对照后续原型补全对应关系。\n\n");
+        }
+        out.append("## 规范与约束\n\n");
+        if (conventions == null || conventions.isEmpty()) {
+            out.append("- 使用简体中文，不要编造仓库名或分支名。\n");
+        } else {
+            for (var item : conventions) {
+                out.append("- ")
+                        .append(item.scope() == null ? "规约" : item.scope())
+                        .append(" / ")
+                        .append(item.title() == null ? "未命名" : item.title())
+                        .append("：")
+                        .append(item.body() == null ? "" : item.body())
+                        .append("\n");
+            }
+        }
+        return out.toString();
+    }
+
+    private static String truncate(String value, int max) {
+        if (value == null || value.length() <= max) {
+            return value;
+        }
+        return value.substring(0, max) + "\n…（已截断）";
+    }
+
+
     private static boolean notBlank(String value) {
         return value != null && !value.isBlank();
     }
@@ -1134,10 +1774,34 @@ public class ArtifactFlowService {
             String state,
             String title,
             String body,
+            String contentType,
             boolean editable,
             boolean confirmable,
             String confirmLabel,
-            String hint) {}
+            String hint,
+            PrototypeWorkbenchView workbench) {}
+
+    public record PrototypeWorkbenchView(
+            Integer currentVersionNo,
+            String source,
+            String notice,
+            boolean fallback,
+            String html,
+            List<ArtifactVersionView> versions,
+            List<ArtifactMessageView> messages,
+            List<PrototypeHtml.PageRef> pages) {}
+
+    public record ArtifactVersionView(
+            Integer versionNo,
+            String title,
+            String source,
+            String notice,
+            Instant createdAt,
+            boolean current,
+            boolean confirmed,
+            String body) {}
+
+    public record ArtifactMessageView(String id, String role, String body, Integer versionNo, Instant createdAt) {}
 
     public record CodingSummary(
             String taskId,

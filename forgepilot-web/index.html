@@ -1,14 +1,14 @@
 <!doctype html>
-<html lang="zh-CN" class="dark">
+<html lang="zh-CN" class="light">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>ForgePilot 工作台</title>
     <script>
       (function () {
-        var theme = 'dark';
+        var theme = 'light';
         try {
-          if (localStorage.getItem('fp.theme') === 'light') theme = 'light';
+          if (localStorage.getItem('fp.theme') === 'dark') theme = 'dark';
         } catch (e) {}
         var root = document.documentElement;
         root.lang = 'zh-CN';

@@ -230,8 +230,11 @@ public class SceneConfigService {
                 || request.defaultModelId() != null;
     }
 
-    private static List<String> sanitizeKeys(String sceneKey, List<String> keys) {
+    static List<String> sanitizeKeys(String sceneKey, List<String> keys) {
         LinkedHashSet<String> allowed = new LinkedHashSet<>(SceneCatalog.defaultKeys(sceneKey));
+        allowed.addAll(SceneCatalog.FEATURE_OPTIONAL_KEYS);
+        allowed.add(SceneCatalog.DESIGN);
+        List<String> defaults = SceneCatalog.defaultKeys(sceneKey);
         List<String> next = new ArrayList<>();
         if (keys != null) {
             for (String key : keys) {
@@ -240,9 +243,17 @@ public class SceneConfigService {
                 }
             }
         }
-        for (String key : allowed) {
-            if (!next.contains(key)) {
-                next.add(key);
+        for (String key : defaults) {
+            if (!next.contains(key) && !SceneCatalog.isOptionalKey(sceneKey, key)) {
+                int insertAt = 0;
+                int defaultIndex = defaults.indexOf(key);
+                for (int i = 0; i < defaultIndex; i++) {
+                    int pos = next.indexOf(defaults.get(i));
+                    if (pos >= 0) {
+                        insertAt = pos + 1;
+                    }
+                }
+                next.add(Math.min(insertAt, next.size()), key);
             }
         }
         return List.copyOf(next);

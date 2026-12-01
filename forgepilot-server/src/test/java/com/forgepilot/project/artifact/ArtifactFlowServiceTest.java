@@ -25,8 +25,12 @@ import com.forgepilot.project.domain.Requirement;
 import com.forgepilot.project.lifecycle.RequirementLifecycleService;
 import com.forgepilot.project.lifecycle.RequirementLifecycleService.DocumentView;
 import com.forgepilot.project.lifecycle.RequirementLifecycleService.LifecycleBundle;
+import com.forgepilot.project.asset.AssetLibraryService;
+import com.forgepilot.project.domain.RequirementArtifact;
 import com.forgepilot.project.persistence.AnalysisDraftMapper;
 import com.forgepilot.project.persistence.DefectMapper;
+import com.forgepilot.project.persistence.RequirementArtifactMapper;
+import com.forgepilot.project.persistence.RequirementArtifactMessageMapper;
 import com.forgepilot.project.persistence.RequirementMapper;
 import com.forgepilot.project.service.ProjectAccess;
 import com.forgepilot.project.service.RequirementService;
@@ -43,6 +47,7 @@ import com.forgepilot.system.service.AiDraftService.DraftView;
 import com.forgepilot.system.service.GuidanceService;
 import com.forgepilot.system.service.GuidanceService.EffectiveItem;
 import com.forgepilot.system.web.GenerateDraftRequest;
+import java.util.ArrayList;
 import java.util.List;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -73,7 +78,11 @@ class ArtifactFlowServiceTest {
     private final SceneConfigService sceneConfigService = mock(SceneConfigService.class);
     private final GuidanceService guidanceService = mock(GuidanceService.class);
     private final ActivityLogRecorder recorder = mock(ActivityLogRecorder.class);
+    private final RequirementArtifactMapper requirementArtifactMapper = mock(RequirementArtifactMapper.class);
+    private final RequirementArtifactMessageMapper requirementArtifactMessageMapper = mock(RequirementArtifactMessageMapper.class);
+    private final AssetLibraryService assetLibraryService = mock(AssetLibraryService.class);
     private final PlatformTransactionManager tx = mock(PlatformTransactionManager.class);
+    private final List<RequirementArtifact> artifacts = new ArrayList<>();
 
     private ArtifactFlowService service;
     private Requirement requirement;
@@ -99,6 +108,9 @@ class ArtifactFlowServiceTest {
                 sceneConfigService,
                 guidanceService,
                 recorder,
+                requirementArtifactMapper,
+                requirementArtifactMessageMapper,
+                assetLibraryService,
                 tx);
         user = new AuthUser("u1", "demo_admin", "管理员", "t1", List.of("TENANT_ADMIN"), List.of());
         requirement = requirement("待分析", "FEATURE");
@@ -124,40 +136,51 @@ class ArtifactFlowServiceTest {
         when(mergeRequestMapper.selectList(any())).thenReturn(List.of());
         when(verificationRunMapper.selectList(any())).thenReturn(List.of());
         when(analysisDraftMapper.selectList(any())).thenReturn(List.of());
+        when(assetLibraryService.listItems(any(), any())).thenReturn(List.of());
+        when(assetLibraryService.digest(any())).thenReturn("素材库当前没有可用条目。请使用苹果科技白+蓝令牌。");
+        when(requirementArtifactMapper.selectList(any())).thenAnswer(inv -> List.copyOf(artifacts));
+        when(requirementArtifactMapper.insert(any(RequirementArtifact.class))).thenAnswer(inv -> {
+            artifacts.add(inv.getArgument(0));
+            return 1;
+        });
+        when(requirementArtifactMapper.updateById(any(RequirementArtifact.class))).thenReturn(1);
+        when(requirementArtifactMessageMapper.selectList(any())).thenReturn(List.of());
+        when(requirementArtifactMessageMapper.insert(any(com.forgepilot.project.domain.RequirementArtifactMessage.class))).thenReturn(1);
     }
 
     @Test
-    void confirmRequirementApprovesReviewAndPreparesDesign() {
+    void confirmRequirementApprovesReviewAndPreparesPrototype() {
         when(requirementService.confirmAnalysis(eq(user), eq(REQ), any(ConfirmAnalysisRequest.class)))
                 .thenAnswer(advance("待需求评审"));
         when(lifecycleService.reviewRequirement(eq(user), eq(REQ), any(ReviewDecisionRequest.class)))
                 .thenAnswer(advance("设计中"));
         when(aiDraftService.generate(eq(user), any(GenerateDraftRequest.class)))
-                .thenReturn(new DraftView("DESIGN_REWRITE", "# 设计\n确认后开工", "prov-1", "model-1"));
-        when(lifecycleService.saveDesignDocument(eq(user), eq(REQ), any(SaveDocumentRequest.class)))
-                .thenReturn(document("# 设计\n确认后开工"));
+                .thenReturn(new DraftView(
+                        "PROTOTYPE_HTML",
+                        "<!DOCTYPE html><html><body><h1>人事原型</h1></body></html>",
+                        "prov-1",
+                        "model-1"));
 
         var result = service.confirm(user, REQ, "REQUIREMENT", new ConfirmArtifactRequest("需求说明", "需求正文", null, List.of("实现页面"), null, null, null));
 
         verify(requirementService).confirmAnalysis(eq(user), eq(REQ), any(ConfirmAnalysisRequest.class));
         verify(lifecycleService).reviewRequirement(eq(user), eq(REQ), any(ReviewDecisionRequest.class));
-        verify(lifecycleService).saveDesignDocument(eq(user), eq(REQ), any(SaveDocumentRequest.class));
+        verify(lifecycleService, never()).saveDesignDocument(any(), any(), any());
         verify(taskService, never()).create(any(), any(), any());
-        assertThat(result.notices()).anyMatch(item -> item.contains("设计文档"));
-        assertThat(result.board().currentArtifactKey()).isEqualTo("DESIGN");
+        assertThat(result.notices()).anyMatch(item -> item.contains("原型图"));
+        assertThat(result.board().currentArtifactKey()).isEqualTo("PROTOTYPE");
+        assertThat(artifacts).isNotEmpty();
+        assertThat(artifacts.get(0).getBody()).contains("<!DOCTYPE html>");
     }
 
     @Test
-    void confirmRequirementFallsBackToStructuredDesignWithConventions() {
+    void confirmRequirementFallsBackToStructuredPrototypeWithHonestError() {
         when(requirementService.confirmAnalysis(eq(user), eq(REQ), any(ConfirmAnalysisRequest.class)))
                 .thenAnswer(advance("待需求评审"));
         when(lifecycleService.reviewRequirement(eq(user), eq(REQ), any(ReviewDecisionRequest.class)))
                 .thenAnswer(advance("设计中"));
         when(aiDraftService.generate(eq(user), any(GenerateDraftRequest.class)))
                 .thenThrow(new ResponseStatusException(HttpStatus.BAD_GATEWAY, "模型接口返回 HTTP 401：Invalid API key"));
-        ArgumentCaptor<SaveDocumentRequest> captor = ArgumentCaptor.forClass(SaveDocumentRequest.class);
-        when(lifecycleService.saveDesignDocument(eq(user), eq(REQ), captor.capture()))
-                .thenAnswer(inv -> document(captor.getValue().body()));
 
         requirement.setDescription("增加一个输入框输入一个数字 输入完展示到这个数字的乘法表");
         var result = service.confirm(
@@ -166,23 +189,19 @@ class ArtifactFlowServiceTest {
                 "REQUIREMENT",
                 new ConfirmArtifactRequest("需求说明", requirement.getDescription(), null, List.of("实现页面"), null, null, null));
 
-        String body = captor.getValue().body();
+        verify(lifecycleService, never()).saveDesignDocument(any(), any(), any());
+        verify(taskService, never()).create(any(), any(), any());
+        String body = artifacts.get(0).getBody();
         assertThat(body)
-                .contains("背景与目标")
-                .contains("功能说明与页面结构")
-                .contains("交互说明")
-                .contains("技术方案")
-                .contains("数据与校验")
-                .contains("规范与约束")
-                .contains("验收标准")
-                .contains("本地")
-                .contains("平台要求写明动机")
-                .contains("公司要求带工单号")
+                .contains("本地整理的可点击草稿")
                 .contains("HTTP 401")
+                .contains("#F5F5F7")
+                .contains("#007AFF")
                 .contains("增加一个输入框输入一个数字")
-                .doesNotContain("web 不直接访问支付库")
-                .doesNotContain("按需求说明实现，确认后由平台按已绑定的工具和仓库自动开工");
-        assertThat(result.notices()).anyMatch(item -> item.contains("HTTP 401") && item.contains("本地草稿"));
+                .doesNotContain("web 不直接访问支付库");
+        assertThat(result.notices()).anyMatch(item -> item.contains("HTTP 401") && item.contains("本地"));
+        assertThat(result.board().currentArtifactKey()).isEqualTo("PROTOTYPE");
+        assertThat(result.board().current().workbench().fallback()).isTrue();
     }
 
     @Test
@@ -210,6 +229,7 @@ class ArtifactFlowServiceTest {
     @Test
     void confirmDesignCreatesTaskAndStartsCoding() {
         requirement.setStatus("设计中");
+        when(lifecycleService.bundle(REQ)).thenReturn(bundleWithDesign("设计正文"));
         when(lifecycleService.saveDesignDocument(eq(user), eq(REQ), any(SaveDocumentRequest.class)))
                 .thenReturn(document("设计正文"));
         when(lifecycleService.submitDesignReview(eq(user), eq(REQ))).thenAnswer(advance("待设计评审"));
@@ -227,6 +247,45 @@ class ArtifactFlowServiceTest {
         verify(taskSessionService).start(eq(user), eq("t1"), any(TaskActionRequest.class));
         assertThat(result.startedTaskId()).isEqualTo("t1");
         assertThat(result.notices()).anyMatch(item -> item.contains("启动编码") || item.contains("开始编码") || item.contains("已按项目绑定"));
+    }
+
+    @Test
+    void confirmPrototypeGeneratesVisualDesignAndDoesNotStartCoding() {
+        requirement.setStatus("设计中");
+        RequirementArtifact proto = new RequirementArtifact();
+        proto.setId("a1");
+        proto.setRequirementId(REQ);
+        proto.setArtifactKey("PROTOTYPE");
+        proto.setVersionNo(1);
+        proto.setBody("<!DOCTYPE html><html><body><h1>已确认原型</h1></body></html>");
+        proto.setContentType("text/html");
+        proto.setCurrentFlag(true);
+        proto.setSource("MODEL");
+        artifacts.add(proto);
+        when(aiDraftService.generate(eq(user), any(GenerateDraftRequest.class)))
+                .thenReturn(new DraftView("VISUAL_DESIGN", "# 设计稿\n视觉规范", "prov-1", "model-1"));
+
+        var result = service.confirm(
+                user,
+                REQ,
+                "PROTOTYPE",
+                new ConfirmArtifactRequest("原型图", proto.getBody(), "确认", null, null, null, null));
+
+        verify(taskService, never()).create(any(), any(), any());
+        verify(lifecycleService, never()).saveDesignDocument(any(), any(), any());
+        assertThat(result.startedTaskId()).isNull();
+        assertThat(result.notices()).anyMatch(item -> item.contains("设计稿") && item.contains("不会开始编码"));
+        assertThat(result.board().currentArtifactKey()).isEqualTo("VISUAL_DESIGN");
+        assertThat(artifacts.stream().anyMatch(item -> "VISUAL_DESIGN".equals(item.getArtifactKey()))).isTrue();
+    }
+
+    @Test
+    void existingDesignWithoutPrototypeStaysOnDesignDocument() {
+        requirement.setStatus("设计中");
+        when(lifecycleService.bundle(REQ)).thenReturn(bundleWithDesign("已有薄设计"));
+        var board = service.board(user, REQ);
+        assertThat(board.currentArtifactKey()).isEqualTo("DESIGN");
+        assertThat(board.current().body()).contains("已有薄设计");
     }
 
     @Test
@@ -284,11 +343,15 @@ class ArtifactFlowServiceTest {
                 !"待分析".equals(requirement.getStatus()),
                 0,
                 0);
-        return new RequirementDetailView(view, "需求正文", false, null, List.of("实现页面"), List.of(), bundle());
+        return new RequirementDetailView(view, "需求正文", false, null, List.of("实现页面"), List.of(), lifecycleService.bundle(REQ));
     }
 
     private LifecycleBundle bundle() {
         return new LifecycleBundle(List.of(), List.of(), List.of(), List.of(), List.of(), null);
+    }
+
+    private LifecycleBundle bundleWithDesign(String body) {
+        return new LifecycleBundle(List.of(), List.of(document(body)), List.of(), List.of(), List.of(), null);
     }
 
     private static DocumentView document(String body) {

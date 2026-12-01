@@ -1,0 +1,393 @@
+<template>
+  <div class="fp-proto">
+    <el-alert
+      v-if="workbench?.fallback || workbench?.notice"
+      class="block"
+      :type="workbench?.fallback ? 'warning' : 'info'"
+      show-icon
+      :closable="false"
+      :title="workbench?.notice || '当前是本地整理的可点击草稿'"
+    />
+    <div class="fp-proto__workspace">
+      <aside class="fp-proto__rail">
+        <div class="fp-proto__pane-head">
+          <div class="fp-proto__tabs">
+            <button type="button" :class="{ 'is-active': leftTab === 'pages' }" @click="leftTab = 'pages'">页面</button>
+            <button type="button" :class="{ 'is-active': leftTab === 'assets' }" @click="leftTab = 'assets'">素材库</button>
+          </div>
+        </div>
+        <div v-if="leftTab === 'pages'" class="fp-proto__scroll">
+          <button
+            v-for="page in pages"
+            :key="page.id"
+            type="button"
+            class="fp-proto__page"
+            :class="{ 'is-active': activePage === page.id }"
+            @click="activePage = page.id"
+          >
+            {{ page.label }}
+          </button>
+          <p v-if="!pages.length" class="hint">还没有识别到页面分区。</p>
+        </div>
+        <div v-else class="fp-proto__scroll">
+          <p class="hint" style="margin-top: 0">生成和修改会优先使用这些素材。点击即可写入当前原型；图片会以内嵌方式放入预览。</p>
+          <section v-for="group in assetGroups" :key="group.kind" class="fp-proto__asset-group">
+            <h4>{{ group.label }}</h4>
+            <div class="fp-proto__asset-list">
+              <button
+                v-for="asset in group.items"
+                :key="asset.id"
+                type="button"
+                class="fp-proto__asset"
+                :class="`is-${asset.kind.toLowerCase()}`"
+                :title="asset.description || asset.name"
+                :disabled="busy || !current"
+                @click="insertAsset(asset)"
+              >
+                <span v-if="asset.kind === 'COLOR'" class="fp-proto__swatch" :style="{ background: asset.content || asset.preview || '#007AFF' }"></span>
+                <span v-else-if="isSvg(asset.preview)" class="fp-proto__thumb" v-html="asset.preview"></span>
+                <img v-else-if="asset.preview" class="fp-proto__thumb-img" :src="asset.preview" :alt="asset.name" />
+                <span class="fp-proto__asset-name">{{ asset.name }}</span>
+                <span class="fp-proto__asset-insert">插入到原型</span>
+              </button>
+            </div>
+          </section>
+          <p v-if="!assets.length && !loadingAssets" class="hint">素材库还是空的。</p>
+          <div class="fp-proto__upload">
+            <input ref="fileInput" type="file" accept="image/png,image/jpeg,image/gif,image/webp,image/svg+xml" hidden @change="onUpload" />
+            <el-button size="small" :disabled="!projectId || uploading" :loading="uploading" @click="fileInput?.click()">上传素材</el-button>
+            <span class="hint">图片不超过 2MB。组件和色板目前由平台或项目预置。</span>
+          </div>
+        </div>
+      </aside>
+
+      <section class="fp-proto__preview">
+        <div class="fp-proto__pane-head">
+          <div>
+            <div class="fp-proto__kicker">预览</div>
+            <div class="fp-proto__title">第{{ viewingVersion || workbench?.currentVersionNo || 1 }}版</div>
+          </div>
+          <div class="fp-proto__versions">
+            <button
+              v-for="version in versions"
+              :key="version.versionNo"
+              type="button"
+              :class="{ 'is-active': viewingVersion === version.versionNo }"
+              @click="viewingVersion = version.versionNo"
+            >
+              第{{ version.versionNo }}版
+            </button>
+          </div>
+        </div>
+        <div v-if="editing" class="fp-proto__editor">
+          <el-input v-model="editHtml" type="textarea" :autosize="{ minRows: 16, maxRows: 32 }" />
+        </div>
+        <iframe
+          v-else
+          class="fp-proto__frame"
+          sandbox="allow-scripts"
+          :srcdoc="previewHtml"
+          title="原型图预览"
+        ></iframe>
+      </section>
+
+      <aside class="fp-proto__thread">
+        <div class="fp-proto__pane-head">
+          <div>
+            <div class="fp-proto__kicker">对话</div>
+            <div class="fp-proto__title">修改意见会改当前原型</div>
+          </div>
+        </div>
+        <div class="fp-proto__messages">
+          <div v-for="message in messages" :key="message.id" class="fp-proto__msg" :class="`is-${message.role}`">
+            <div class="fp-proto__msg-role">{{ message.role === 'user' ? '你' : '系统' }}</div>
+            <div class="fp-proto__msg-body">{{ message.body }}</div>
+            <div v-if="message.versionNo" class="hint">对应第{{ message.versionNo }}版</div>
+          </div>
+          <p v-if="!messages.length" class="hint">还没有对话。生成后的说明会出现在这里，你也可以继续提修改意见。</p>
+        </div>
+        <div class="fp-proto__composer">
+          <el-input
+            v-model="draft"
+            type="textarea"
+            :rows="3"
+            :disabled="!current || busy"
+            placeholder="例如：用素材库里的乘法表组件和品牌蓝"
+            @keydown.enter.exact.prevent="revise"
+          />
+          <el-button type="primary" :disabled="!current || !draft.trim()" :loading="revising" @click="revise">发送并更新原型</el-button>
+        </div>
+      </aside>
+    </div>
+
+    <div class="fp-artifact-bar">
+      <el-button :disabled="!current" :type="editing ? 'success' : 'default'" :loading="saving" @click="toggleEdit">
+        {{ editing ? '完成编辑' : '直接编辑' }}
+      </el-button>
+      <span class="hint" style="flex: 1; margin: 0">确认后将进入设计稿，不会开始编码。</span>
+      <el-button v-if="current && item.confirmable" type="primary" :loading="confirming" @click="confirm">
+        {{ item.confirmLabel || '确认原型图，进入设计稿' }}
+      </el-button>
+    </div>
+  </div>
+</template>
+
+<script setup lang="ts">
+import { computed, onMounted, ref, watch } from 'vue'
+import { ElMessage } from 'element-plus'
+import { apiFetch } from '@/api/http'
+
+interface ArtifactVersion {
+  versionNo: number
+  title?: string
+  source?: string
+  notice?: string
+  createdAt?: string
+  current?: boolean
+  confirmed?: boolean
+  body?: string
+}
+
+interface ArtifactMessage {
+  id: string
+  role: 'user' | 'system' | string
+  body: string
+  versionNo?: number
+  createdAt?: string
+}
+
+interface Workbench {
+  currentVersionNo?: number
+  source?: string
+  notice?: string
+  fallback?: boolean
+  html?: string
+  versions?: ArtifactVersion[]
+  messages?: ArtifactMessage[]
+  pages?: Array<{ id: string; label: string }>
+}
+
+interface ArtifactItem {
+  key: string
+  label: string
+  body: string
+  confirmable?: boolean
+  confirmLabel?: string
+  workbench?: Workbench | null
+}
+
+interface AssetItem {
+  id: string
+  kind: string
+  name: string
+  description?: string
+  mimeType?: string
+  content?: string | null
+  preview?: string | null
+  platform?: boolean
+}
+
+interface BoardPayload {
+  board: {
+    artifacts: ArtifactItem[]
+    currentArtifactKey: string
+    notices?: string[]
+  }
+  notices?: string[]
+}
+
+const props = defineProps<{
+  requirementId: string
+  projectId: string
+  item: ArtifactItem
+}>()
+
+const emit = defineEmits<{
+  updated: [payload: { board: any; notices?: string[] }]
+}>()
+
+const leftTab = ref<'pages' | 'assets'>('pages')
+const activePage = ref('')
+const viewingVersion = ref<number | null>(null)
+const editing = ref(false)
+const editHtml = ref('')
+const draft = ref('')
+const assets = ref<AssetItem[]>([])
+const loadingAssets = ref(false)
+const uploading = ref(false)
+const revising = ref(false)
+const saving = ref(false)
+const confirming = ref(false)
+const fileInput = ref<HTMLInputElement | null>(null)
+
+const workbench = computed(() => props.item.workbench || null)
+const versions = computed(() => workbench.value?.versions || [])
+const messages = computed(() => workbench.value?.messages || [])
+const pages = computed(() => workbench.value?.pages || [{ id: 'main', label: '主页面' }])
+const current = computed(() => Boolean(workbench.value?.html || props.item.body))
+const busy = computed(() => revising.value || saving.value || confirming.value || uploading.value)
+
+const previewHtml = computed(() => {
+  if (viewingVersion.value != null) {
+    const match = versions.value.find((item) => item.versionNo === viewingVersion.value)
+    if (match?.body) return match.body
+  }
+  return workbench.value?.html || props.item.body || ''
+})
+
+const assetGroups = computed(() => {
+  const labels: Record<string, string> = {
+    ICON: '图标',
+    MARK: '产品标识',
+    ILLUSTRATION: '插图',
+    IMAGE: '图片',
+    COMPONENT: '组件',
+    COLOR: '色板',
+  }
+  const order = ['ICON', 'MARK', 'ILLUSTRATION', 'IMAGE', 'COMPONENT', 'COLOR']
+  return order
+    .map((kind) => ({
+      kind,
+      label: labels[kind],
+      items: assets.value.filter((item) => item.kind === kind),
+    }))
+    .filter((group) => group.items.length > 0)
+})
+
+function isSvg(value?: string | null) {
+  return Boolean(value && value.trim().startsWith('<svg'))
+}
+
+async function loadAssets() {
+  if (!props.projectId) return
+  loadingAssets.value = true
+  try {
+    assets.value = await apiFetch<AssetItem[]>(`/api/v1/projects/${props.projectId}/assets`)
+  } catch (err) {
+    assets.value = []
+    ElMessage.error(err instanceof Error ? err.message : '无法加载素材库')
+  } finally {
+    loadingAssets.value = false
+  }
+}
+
+async function insertAsset(asset: AssetItem) {
+  try {
+    const result = await apiFetch<BoardPayload>(`/api/v1/requirements/${props.requirementId}/artifacts/PROTOTYPE/insert-asset`, {
+      method: 'POST',
+      body: JSON.stringify({ assetId: asset.id }),
+    })
+    emit('updated', result)
+    ElMessage.success(result.notices?.[0] || result.board?.notices?.[0] || `已处理「${asset.name}」`)
+  } catch (err) {
+    ElMessage.error(err instanceof Error ? err.message : '无法写入素材')
+  }
+}
+
+async function onUpload(event: Event) {
+  const input = event.target as HTMLInputElement
+  const file = input.files?.[0]
+  input.value = ''
+  if (!file || !props.projectId) return
+  if (file.size > 2 * 1024 * 1024) {
+    ElMessage.warning('图片不能超过 2MB')
+    return
+  }
+  uploading.value = true
+  try {
+    const data = new FormData()
+    data.append('file', file)
+    data.append('name', file.name.replace(/\.[^.]+$/, ''))
+    const uploaded = await apiFetch<AssetItem>(`/api/v1/projects/${props.projectId}/assets`, { method: 'POST', body: data })
+    assets.value = [...assets.value, uploaded]
+    ElMessage.success(`已上传「${uploaded.name}」，点击即可插入到当前原型`)
+    leftTab.value = 'assets'
+  } catch (err) {
+    ElMessage.error(err instanceof Error ? err.message : '上传失败')
+  } finally {
+    uploading.value = false
+  }
+}
+
+async function revise() {
+  const text = draft.value.trim()
+  if (!text) {
+    ElMessage.warning('请先写一句修改意见')
+    return
+  }
+  revising.value = true
+  try {
+    const result = await apiFetch<BoardPayload>(`/api/v1/requirements/${props.requirementId}/artifacts/PROTOTYPE/revise`, {
+      method: 'POST',
+      body: JSON.stringify({ instruction: text, body: workbench.value?.html || props.item.body }),
+    })
+    draft.value = ''
+    emit('updated', result)
+    ElMessage.success(result.notices?.[0] || '原型已按意见更新')
+  } catch (err) {
+    ElMessage.error(err instanceof Error ? err.message : '未能按意见更新原型')
+  } finally {
+    revising.value = false
+  }
+}
+
+async function toggleEdit() {
+  if (editing.value) {
+    saving.value = true
+    try {
+      const result = await apiFetch<BoardPayload>(`/api/v1/requirements/${props.requirementId}/artifacts/PROTOTYPE/save`, {
+        method: 'POST',
+        body: JSON.stringify({ body: editHtml.value }),
+      })
+      editing.value = false
+      emit('updated', result)
+      ElMessage.success(result.notices?.[0] || '已保存你在原稿上的修改')
+    } catch (err) {
+      ElMessage.error(err instanceof Error ? err.message : '保存失败')
+    } finally {
+      saving.value = false
+    }
+    return
+  }
+  editHtml.value = workbench.value?.html || props.item.body || ''
+  editing.value = true
+}
+
+async function confirm() {
+  if (editing.value) {
+    await toggleEdit()
+  }
+  confirming.value = true
+  try {
+    const result = await apiFetch<BoardPayload>(`/api/v1/requirements/${props.requirementId}/artifacts/PROTOTYPE/confirm`, {
+      method: 'POST',
+      body: JSON.stringify({ body: workbench.value?.html || props.item.body }),
+    })
+    emit('updated', result)
+    ElMessage.success(result.notices?.[0] || '原型图已确认，进入设计稿')
+  } catch (err) {
+    ElMessage.error(err instanceof Error ? err.message : '确认失败')
+  } finally {
+    confirming.value = false
+  }
+}
+
+watch(
+  () => workbench.value?.currentVersionNo,
+  (value) => {
+    viewingVersion.value = value ?? null
+  },
+  { immediate: true },
+)
+
+watch(
+  () => props.projectId,
+  () => {
+    void loadAssets()
+  },
+)
+
+onMounted(() => {
+  void loadAssets()
+})
+</script>

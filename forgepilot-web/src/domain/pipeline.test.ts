@@ -19,8 +19,17 @@ describe('artifact pipeline visual states', () => {
 
   it('builds a compact workbench pipeline from status and scene', () => {
     const acceptance = miniPipeline('待验收')
-    expect(acceptance.map((item) => item.state)).toEqual(['done', 'done', 'done', 'done', 'current', 'todo'])
-    expect(acceptance.map((item) => item.label)).toEqual(['需求说明', '设计文档', '编码和 PR', '测试结果', '验收', '发布'])
+    expect(acceptance.map((item) => item.state)).toEqual(['done', 'done', 'done', 'done', 'done', 'done', 'current', 'todo'])
+    expect(acceptance.map((item) => item.label)).toEqual([
+      '需求说明',
+      '原型图',
+      '设计稿',
+      '设计文档',
+      '编码和 PR',
+      '测试结果',
+      '验收',
+      '发布',
+    ])
     const released = miniPipeline('已发布')
     expect(released.every((item) => item.state === 'done')).toBe(true)
     const coding = miniPipeline('开发中')
@@ -32,7 +41,7 @@ describe('artifact pipeline visual states', () => {
 
   it('maps statuses and writes a concrete board title', () => {
     expect(currentStageFromStatus('待验收')).toBe('ACCEPTANCE')
-    expect(stageIndex('RELEASE')).toBe(5)
+    expect(stageIndex('RELEASE')).toBe(7)
     expect(flowBoardTitle('RELEASE', '已完成')).toContain('目标分支')
   })
 })

@@ -6,16 +6,16 @@ export function isThemeName(value: unknown): value is ThemeName {
   return value === 'dark' || value === 'light'
 }
 
-/** Default is dark. Never follow the browser or OS locale/theme automatically. */
+/** Default is light Apple white+blue. Only an explicit stored 'dark' stays on 科技蓝. Never follow OS theme. */
 export function normalizeTheme(value: unknown): ThemeName {
-  return value === 'light' ? 'light' : 'dark'
+  return value === 'dark' ? 'dark' : 'light'
 }
 
 export function readStoredTheme(storage?: Pick<Storage, 'getItem'> | null): ThemeName {
   try {
     return normalizeTheme(storage?.getItem(THEME_STORAGE_KEY))
   } catch {
-    return 'dark'
+    return 'light'
   }
 }
 

@@ -27,10 +27,11 @@ function stubRoot() {
 }
 
 describe('theme persistence', () => {
-  it('defaults to dark and only accepts light when explicitly stored', () => {
-    expect(normalizeTheme(undefined)).toBe('dark')
+  it('defaults to light and only stays dark when explicitly stored', () => {
+    expect(normalizeTheme(undefined)).toBe('light')
     expect(normalizeTheme('light')).toBe('light')
-    expect(normalizeTheme('auto')).toBe('dark')
+    expect(normalizeTheme('auto')).toBe('light')
+    expect(normalizeTheme('dark')).toBe('dark')
     const storage = {
       data: {} as Record<string, string>,
       getItem(key: string) {
@@ -40,7 +41,7 @@ describe('theme persistence', () => {
         this.data[key] = value
       },
     }
-    expect(readStoredTheme(storage)).toBe('dark')
+    expect(readStoredTheme(storage)).toBe('light')
     persistTheme('light', storage)
     expect(storage.data[THEME_STORAGE_KEY]).toBe('light')
     expect(readStoredTheme(storage)).toBe('light')

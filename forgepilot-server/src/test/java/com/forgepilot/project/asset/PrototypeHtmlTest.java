@@ -1,0 +1,62 @@
+package com.forgepilot.project.asset;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+import com.forgepilot.project.domain.AssetLibraryItem;
+import com.forgepilot.project.domain.Requirement;
+import java.util.List;
+import org.junit.jupiter.api.Test;
+
+class PrototypeHtmlTest {
+
+    @Test
+    void extractHtmlFromFenceAndRejectPlainText() {
+        String fenced = "说明如下：\n```html\n<!DOCTYPE html><html><body>你好</body></html>\n```\n";
+        assertThat(PrototypeHtml.extractHtml(fenced)).contains("<!DOCTYPE html>");
+        assertThat(PrototypeHtml.extractHtml("只是一段说明，没有标记")).isNull();
+    }
+
+    @Test
+    void fallbackIsClickableStructuredDraftWithHonestLabel() {
+        Requirement requirement = new Requirement();
+        requirement.setTitle("九九乘法表");
+        requirement.setDescription("增加一个输入框输入一个数字 输入完展示到这个数字的乘法表");
+        AssetLibraryItem blue = color("品牌蓝", "#007AFF");
+        String html = PrototypeHtml.fallback(requirement, List.of(blue), "模型接口返回 HTTP 401：Invalid API key");
+        assertThat(html)
+                .contains("本地整理的可点击草稿")
+                .contains("HTTP 401")
+                .contains("#F5F5F7")
+                .contains("#007AFF")
+                .contains("增加一个输入框输入一个数字")
+                .contains("id=\"run\"")
+                .doesNotContain("origin/dev");
+        assertThat(html.toLowerCase()).doesNotContain("github.com/");
+        assertThat(PrototypeHtml.listPages(html)).isNotEmpty();
+    }
+
+    @Test
+    void applyingColorAndComponentUpdatesHtml() {
+        Requirement requirement = new Requirement();
+        requirement.setTitle("演示");
+        String html = PrototypeHtml.fallback(requirement, List.of(), null);
+        var color = PrototypeHtml.applyAsset(html, color("品牌蓝", "#0A84FF"));
+        assertThat(color.applied()).isTrue();
+        assertThat(color.html()).contains("#0A84FF");
+        AssetLibraryItem button = new AssetLibraryItem();
+        button.setKind("COMPONENT");
+        button.setName("主键按钮");
+        button.setContent("<button type=\"button\" class=\"btn-primary\">写入</button>");
+        var inserted = PrototypeHtml.applyAsset(color.html(), button);
+        assertThat(inserted.applied()).isTrue();
+        assertThat(inserted.html()).contains("写入");
+    }
+
+    private static AssetLibraryItem color(String name, String value) {
+        AssetLibraryItem item = new AssetLibraryItem();
+        item.setKind("COLOR");
+        item.setName(name);
+        item.setContent(value);
+        return item;
+    }
+}

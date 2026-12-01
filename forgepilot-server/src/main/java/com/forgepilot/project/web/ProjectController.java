@@ -1,5 +1,7 @@
 package com.forgepilot.project.web;
 
+import com.forgepilot.project.asset.AssetLibraryService;
+import com.forgepilot.project.asset.AssetLibraryService.AssetItemView;
 import com.forgepilot.project.artifact.SceneConfigService;
 import com.forgepilot.project.artifact.SceneConfigService.SceneView;
 import com.forgepilot.project.service.ProjectService;
@@ -36,18 +38,21 @@ public class ProjectController {
     private final RequirementLifecycleService lifecycleService;
     private final RepositoryBranchService repositoryBranchService;
     private final SceneConfigService sceneConfigService;
+    private final AssetLibraryService assetLibraryService;
 
     public ProjectController(
             ProjectService projectService,
             RequirementService requirementService,
             RequirementLifecycleService lifecycleService,
             RepositoryBranchService repositoryBranchService,
-            SceneConfigService sceneConfigService) {
+            SceneConfigService sceneConfigService,
+            AssetLibraryService assetLibraryService) {
         this.projectService = projectService;
         this.requirementService = requirementService;
         this.lifecycleService = lifecycleService;
         this.repositoryBranchService = repositoryBranchService;
         this.sceneConfigService = sceneConfigService;
+        this.assetLibraryService = assetLibraryService;
     }
 
     @GetMapping
@@ -133,5 +138,18 @@ public class ProjectController {
     public ReleaseView createRelease(
             @PathVariable String projectId, @Valid @RequestBody CreateReleaseRequest request) {
         return lifecycleService.createRelease(AuthContext.require(), projectId, request);
+    }
+
+    @GetMapping("/{projectId}/assets")
+    public List<AssetItemView> assets(@PathVariable String projectId) {
+        return assetLibraryService.list(AuthContext.require(), projectId);
+    }
+
+    @PostMapping("/{projectId}/assets")
+    public AssetItemView uploadAsset(
+            @PathVariable String projectId,
+            @RequestParam(value = "name", required = false) String name,
+            @RequestParam("file") org.springframework.web.multipart.MultipartFile file) {
+        return assetLibraryService.uploadImage(AuthContext.require(), projectId, name, file);
     }
 }

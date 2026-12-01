@@ -66,6 +66,21 @@
               <span>{{ artifactLabel(key) }}</span>
               <el-button link :disabled="index === 0" @click="moveArtifact(index, -1)">上移</el-button>
               <el-button link :disabled="index === sceneForm.artifactKeys.length - 1" @click="moveArtifact(index, 1)">下移</el-button>
+              <el-button
+                v-if="optionalArtifactKeys(sceneForm.sceneKey).includes(key as ArtifactKey)"
+                link
+                @click="removeArtifact(key)"
+              >移除</el-button>
+            </div>
+            <div v-if="missingOptionalKeys.length" class="artifact-row" style="border-style: dashed">
+              <span class="hint" style="margin: 0">可加回：</span>
+              <el-button
+                v-for="key in missingOptionalKeys"
+                :key="key"
+                link
+                type="primary"
+                @click="addArtifact(key)"
+              >+ {{ artifactLabel(key) }}</el-button>
             </div>
           </div>
         </el-form-item>
@@ -273,7 +288,7 @@ import { ElMessage } from 'element-plus'
 import { apiFetch } from '@/api/http'
 import BindChain from '@/components/BindChain.vue'
 import { useCatalogOptions } from '@/composables/useCatalogOptions'
-import { artifactLabel } from '@/domain/artifacts'
+import { artifactLabel, optionalArtifactKeys, type ArtifactKey } from '@/domain/artifacts'
 import { useProjectsStore } from '@/stores/projects'
 
 const props = defineProps<{ id: string }>()
@@ -376,6 +391,27 @@ function selectScene(key: string) {
   activeSceneKey.value = key
   const current = scenes.value.find((item) => item.sceneKey === key)
   sceneForm.value = current ? { ...current, artifactKeys: [...(current.artifactKeys || [])] } : null
+}
+
+const missingOptionalKeys = computed(() => {
+  if (!sceneForm.value) return [] as ArtifactKey[]
+  return optionalArtifactKeys(sceneForm.value.sceneKey).filter((key) => !sceneForm.value?.artifactKeys.includes(key))
+})
+
+function addArtifact(key: ArtifactKey) {
+  if (!sceneForm.value || sceneForm.value.artifactKeys.includes(key)) return
+  const keys = [...sceneForm.value.artifactKeys]
+  const after = key === 'PROTOTYPE' ? 'REQUIREMENT' : key === 'VISUAL_DESIGN' ? 'PROTOTYPE' : 'VISUAL_DESIGN'
+  const fallback = key === 'PROTOTYPE' ? 'DEFECT' : after
+  let index = keys.indexOf(after)
+  if (index < 0) index = keys.indexOf(fallback)
+  keys.splice(index < 0 ? 1 : index + 1, 0, key)
+  sceneForm.value.artifactKeys = keys
+}
+
+function removeArtifact(key: string) {
+  if (!sceneForm.value) return
+  sceneForm.value.artifactKeys = sceneForm.value.artifactKeys.filter((item) => item !== key)
 }
 
 function moveArtifact(index: number, delta: number) {

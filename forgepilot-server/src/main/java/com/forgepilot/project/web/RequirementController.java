@@ -99,6 +99,12 @@ public class RequirementController {
         return artifactFlowService.confirm(AuthContext.require(), requirementId, artifactKey, request);
     }
 
+    @PostMapping("/{requirementId}/artifacts/PROTOTYPE/insert-asset")
+    public ArtifactActionResult insertPrototypeAsset(
+            @PathVariable String requirementId, @Valid @RequestBody InsertAssetRequest request) {
+        return artifactFlowService.insertAsset(AuthContext.require(), requirementId, request);
+    }
+
     @PostMapping("/{requirementId}/confirm-analysis")
     public RequirementDetailView confirmAnalysis(
             @PathVariable String requirementId, @Valid @RequestBody ConfirmAnalysisRequest request) {

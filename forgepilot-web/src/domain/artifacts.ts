@@ -3,6 +3,8 @@ export type SceneKey = (typeof SCENE_KEYS)[number]
 
 export const ARTIFACT_KEYS = [
   'REQUIREMENT',
+  'PROTOTYPE',
+  'VISUAL_DESIGN',
   'DESIGN',
   'CODING_PR',
   'TEST',
@@ -18,16 +20,22 @@ export type ArtifactVisualState = 'done' | 'current' | 'todo'
 
 export const FEATURE_ARTIFACT_KEYS: ArtifactKey[] = [
   'REQUIREMENT',
+  'PROTOTYPE',
+  'VISUAL_DESIGN',
   'DESIGN',
   'CODING_PR',
   'TEST',
   'ACCEPTANCE',
   'RELEASE',
 ]
+export const FEATURE_OPTIONAL_ARTIFACT_KEYS: ArtifactKey[] = ['PROTOTYPE', 'VISUAL_DESIGN']
+export const BUGFIX_OPTIONAL_ARTIFACT_KEYS: ArtifactKey[] = ['PROTOTYPE', 'VISUAL_DESIGN', 'DESIGN']
 export const BUGFIX_ARTIFACT_KEYS: ArtifactKey[] = ['DEFECT', 'FIX_PR', 'REGRESSION', 'ACCEPTANCE', 'RELEASE']
 
 export const ARTIFACT_META: Record<ArtifactKey, { label: string; group: ArtifactGroupName; shortLabel: string }> = {
   REQUIREMENT: { label: '需求说明', group: '需求准备', shortLabel: '需求说明' },
+  PROTOTYPE: { label: '原型图', group: '设计与研发', shortLabel: '原型图' },
+  VISUAL_DESIGN: { label: '设计稿', group: '设计与研发', shortLabel: '设计稿' },
   DESIGN: { label: '设计文档', group: '设计与研发', shortLabel: '设计文档' },
   CODING_PR: { label: '编码和 Draft PR', group: '设计与研发', shortLabel: '编码和 PR' },
   TEST: { label: '测试结果', group: '验证与交付', shortLabel: '测试结果' },
@@ -61,7 +69,11 @@ export function artifactShortLabel(key: string) {
 export function confirmLabel(key: string) {
   switch (key) {
     case 'REQUIREMENT':
-      return '确认需求说明，生成设计文档'
+      return '确认需求说明，进入原型图'
+    case 'PROTOTYPE':
+      return '确认原型图，进入设计稿'
+    case 'VISUAL_DESIGN':
+      return '确认设计稿，进入设计文档'
     case 'DESIGN':
       return '确认设计文档，开始编码'
     case 'CODING_PR':
@@ -90,6 +102,7 @@ export function currentArtifactKey(status: string, scene?: unknown, waitingAppro
     case '待需求评审':
       return bugfix ? 'DEFECT' : 'REQUIREMENT'
     case '设计中':
+      return bugfix ? 'DEFECT' : 'PROTOTYPE'
     case '待设计评审':
       return bugfix ? 'DEFECT' : 'DESIGN'
     case '待开发':
@@ -143,7 +156,15 @@ export function artifactBoardTitle(status: string, current?: string) {
   if (status === '已取消') return '这条需求已取消'
   if (status === '已完成') return '验收已通过，发布前请确认要合并的目标分支'
   const label = artifactLabel(current || currentArtifactKey(status))
-  if (current === 'DESIGN' || status === '设计中' || status === '待设计评审') {
+  if (current === 'PROTOTYPE' || (status === '设计中' && current !== 'DESIGN' && current !== 'VISUAL_DESIGN')) {
+    if (current === 'PROTOTYPE') {
+      return `当前生成物：${label}。确认后将进入设计稿，不会开始编码。`
+    }
+  }
+  if (current === 'VISUAL_DESIGN') {
+    return `当前生成物：${label}。确认后将进入设计文档，不会开始编码。`
+  }
+  if (current === 'DESIGN' || status === '待设计评审') {
     return `当前生成物：${label}。确认后将按已绑定的工具和仓库自动开始编码。`
   }
   if (current === 'CODING_PR' || current === 'FIX_PR') {
@@ -153,7 +174,27 @@ export function artifactBoardTitle(status: string, current?: string) {
 }
 
 export function isEditableArtifact(key: string) {
-  return key === 'REQUIREMENT' || key === 'DESIGN' || key === 'DEFECT'
+  return key === 'REQUIREMENT' || key === 'DESIGN' || key === 'DEFECT' || key === 'PROTOTYPE' || key === 'VISUAL_DESIGN'
+}
+
+export function optionalArtifactKeys(scene: unknown): ArtifactKey[] {
+  return normalizeScene(scene) === 'BUGFIX' ? BUGFIX_OPTIONAL_ARTIFACT_KEYS : FEATURE_OPTIONAL_ARTIFACT_KEYS
+}
+
+export function artifactGroupsWithKeys(keys: ArtifactKey[] | string[], current?: ArtifactKey, status = '') {
+  const resolvedKeys = (keys || []).filter((key) => (ARTIFACT_KEYS as readonly string[]).includes(key)) as ArtifactKey[]
+  const scene = resolvedKeys.includes('DEFECT') && !resolvedKeys.includes('REQUIREMENT') ? 'BUGFIX' : 'FEATURE'
+  const resolved = current || currentArtifactKey(status, scene)
+  return ARTIFACT_GROUPS.map((name) => ({
+    name,
+    artifacts: resolvedKeys
+      .filter((key) => ARTIFACT_META[key].group === name)
+      .map((key) => ({
+        key,
+        label: ARTIFACT_META[key].label,
+        state: artifactState(key, status, scene, resolved),
+      })),
+  })).filter((group) => group.artifacts.length > 0)
 }
 
 export function sceneName(scene: unknown) {

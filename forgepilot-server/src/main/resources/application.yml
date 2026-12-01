@@ -14,6 +14,10 @@ spring:
     password: ${FORGEPILOT_DB_PASSWORD:forgepilot}
   flyway:
     enabled: true
+  servlet:
+    multipart:
+      max-file-size: 2MB
+      max-request-size: 2MB
   data:
     redis:
       host: ${FORGEPILOT_REDIS_HOST:localhost}
