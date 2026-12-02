@@ -18,6 +18,7 @@ import com.forgepilot.project.asset.AssetLibraryService;
 import com.forgepilot.project.asset.PrototypeHtml;
 import com.forgepilot.project.domain.AnalysisDraft;
 import com.forgepilot.project.domain.AssetLibraryItem;
+import com.forgepilot.project.domain.ArtifactGenerationJob;
 import com.forgepilot.project.domain.Defect;
 import com.forgepilot.project.domain.Project;
 import com.forgepilot.project.domain.Requirement;
@@ -29,6 +30,7 @@ import com.forgepilot.project.lifecycle.RequirementLifecycleService.ReleasePlanV
 import com.forgepilot.project.lifecycle.RequirementLifecycleService.ReleaseRepoPlan;
 import com.forgepilot.project.lifecycle.RequirementStatusMachine;
 import com.forgepilot.project.persistence.AnalysisDraftMapper;
+import com.forgepilot.project.persistence.ArtifactGenerationJobMapper;
 import com.forgepilot.project.persistence.DefectMapper;
 import com.forgepilot.project.persistence.RequirementArtifactMapper;
 import com.forgepilot.project.persistence.RequirementArtifactMessageMapper;
@@ -48,6 +50,8 @@ import com.forgepilot.project.web.ReviewDecisionRequest;
 import com.forgepilot.project.web.SaveArtifactRequest;
 import com.forgepilot.project.web.SaveDocumentRequest;
 import com.forgepilot.system.activity.ActivityLogRecorder;
+import com.forgepilot.system.adapter.UpstreamCallErrors;
+import com.forgepilot.system.auth.AuthService;
 import com.forgepilot.system.auth.AuthUser;
 import com.forgepilot.system.service.AiDraftService;
 import com.forgepilot.system.service.GuidanceService;
@@ -55,6 +59,7 @@ import com.forgepilot.system.service.GuidanceService.EffectiveItem;
 import com.forgepilot.system.web.GenerateDraftRequest;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneId;
@@ -65,9 +70,12 @@ import java.util.Locale;
 import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
+import org.springframework.core.task.TaskExecutor;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
@@ -95,6 +103,9 @@ public class ArtifactFlowService {
     private final RequirementArtifactMapper requirementArtifactMapper;
     private final RequirementArtifactMessageMapper requirementArtifactMessageMapper;
     private final AssetLibraryService assetLibraryService;
+    private final ArtifactGenerationJobMapper artifactGenerationJobMapper;
+    private final AuthService authService;
+    private final TaskExecutor artifactGenerationExecutor;
     private final TransactionTemplate transactionTemplate;
 
     public ArtifactFlowService(
@@ -116,6 +127,9 @@ public class ArtifactFlowService {
             RequirementArtifactMapper requirementArtifactMapper,
             RequirementArtifactMessageMapper requirementArtifactMessageMapper,
             AssetLibraryService assetLibraryService,
+            ArtifactGenerationJobMapper artifactGenerationJobMapper,
+            AuthService authService,
+            TaskExecutor artifactGenerationExecutor,
             PlatformTransactionManager transactionManager) {
         this.requirementMapper = requirementMapper;
         this.analysisDraftMapper = analysisDraftMapper;
@@ -135,6 +149,9 @@ public class ArtifactFlowService {
         this.requirementArtifactMapper = requirementArtifactMapper;
         this.requirementArtifactMessageMapper = requirementArtifactMessageMapper;
         this.assetLibraryService = assetLibraryService;
+        this.artifactGenerationJobMapper = artifactGenerationJobMapper;
+        this.authService = authService;
+        this.artifactGenerationExecutor = artifactGenerationExecutor;
         this.transactionTemplate = new TransactionTemplate(transactionManager);
     }
 
@@ -319,29 +336,24 @@ public class ArtifactFlowService {
             throw new ResponseStatusException(
                     HttpStatus.BAD_REQUEST, "当前待确认的是「" + SceneCatalog.label(current) + "」，还不能确认这一步");
         }
+        ArtifactGenerationJob active = activeJob(requirementId);
+        if (active != null) {
+            throw new ResponseStatusException(
+                    HttpStatus.CONFLICT,
+                    "正在生成「"
+                            + SceneCatalog.label(active.getToArtifactKey())
+                            + "」，请稍候，不要重复确认");
+        }
         PendingStart pending = transactionTemplate.execute(status -> confirmInTransaction(user, requirementId, key, request));
         if (pending == null) {
             throw new ResponseStatusException(HttpStatus.INTERNAL_SERVER_ERROR, "确认没有返回结果");
         }
         List<String> notices = new ArrayList<>(pending.notices());
-        String startedTaskId = null;
-        String startedStatus = null;
-        if (pending.taskIdToStart() != null) {
-            try {
-                var started = taskSessionService.start(
-                        user,
-                        pending.taskIdToStart(),
-                        new TaskActionRequest("已按项目绑定的工具和仓库自动开工，不再单独创建任务或重新选择绑定"));
-                startedTaskId = started.taskId();
-                startedStatus = started.taskStatus();
-                notices.add("已按项目绑定启动编码。");
-            } catch (RuntimeException ex) {
-                startedTaskId = pending.taskIdToStart();
-                notices.add("任务已创建，但未能自动启动编码：" + messageOf(ex));
-            }
+        if (pending.jobId() != null) {
+            scheduleProcess(pending.jobId());
         }
         ArtifactBoardView board = board(user, requirementId);
-        return new ArtifactActionResult(board, startedTaskId, startedStatus, notices);
+        return new ArtifactActionResult(board, null, null, notices);
     }
 
     @Transactional
@@ -402,29 +414,34 @@ public class ArtifactFlowService {
             return new PendingStart(null, notices);
         }
         Requirement latest = requireRequirement(requirement.getId());
-        if ("待需求评审".equals(latest.getStatus())) {
-            lifecycleService.reviewRequirement(
-                    user,
-                    requirement.getId(),
-                    new ReviewDecisionRequest("APPROVED", request == null ? null : request.comment()));
-        }
-        latest = requireRequirement(requirement.getId());
         if (SceneCatalog.BUGFIX.equals(SceneCatalog.normalizeScene(latest.getSceneKey()))) {
             Defect defect = ensureDefect(user, latest, body);
             String next = nextAfterSpec(sceneKeys(user, latest));
             if (SceneCatalog.PROTOTYPE.equals(next)
                     || SceneCatalog.VISUAL_DESIGN.equals(next)
                     || SceneCatalog.DESIGN.equals(next)) {
-                return startNextAfterSpec(user, latest, body, next, notices);
+                return enqueueGenerateNext(user, latest, SceneCatalog.DEFECT, next, body, request, notices);
             }
-            TaskView task = tryCreateCodingTask(user, latest, "BUGFIX", defect.getId(), request, notices);
-            if (task != null) {
-                notices.add("缺陷说明已确认，正在按项目绑定启动修复。");
-            }
-            return new PendingStart(task == null ? null : task.id(), notices);
+            return enqueueStartCoding(
+                    user,
+                    latest,
+                    SceneCatalog.DEFECT,
+                    SceneCatalog.FIX_PR,
+                    body,
+                    request,
+                    defect.getId(),
+                    "缺陷说明已确认，正在后台按项目绑定启动修复。失败会停在当前环节并展示原因。",
+                    notices);
         }
         String next = nextAfterSpec(sceneKeys(user, latest));
-        return startNextAfterSpec(user, latest, body, next, notices);
+        return enqueueGenerateNext(
+                user,
+                latest,
+                SceneCatalog.firstKey(latest.getSceneKey()),
+                next,
+                body,
+                request,
+                notices);
     }
 
     private PendingStart confirmDesign(
@@ -444,22 +461,16 @@ public class ArtifactFlowService {
                 || !body.equals(currentDocumentBody(requirement.getId()))) {
             lifecycleService.saveDesignDocument(user, requirement.getId(), new SaveDocumentRequest(title, body));
         }
-        Requirement latest = requireRequirement(requirement.getId());
-        if ("设计中".equals(latest.getStatus())) {
-            lifecycleService.submitDesignReview(user, requirement.getId());
-        }
-        latest = requireRequirement(requirement.getId());
-        if ("待设计评审".equals(latest.getStatus())) {
-            lifecycleService.reviewDesignDocument(
-                    user,
-                    requirement.getId(),
-                    new ReviewDecisionRequest("APPROVED", request == null ? null : request.comment()));
-        }
-        TaskView task = tryCreateCodingTask(user, requireRequirement(requirement.getId()), "IMPLEMENT", null, request, notices);
-        if (task != null) {
-            notices.add("设计文档已确认，将按项目已绑定的工具和仓库自动开始编码。");
-        }
-        return new PendingStart(task == null ? null : task.id(), notices);
+        return enqueueStartCoding(
+                user,
+                requireRequirement(requirement.getId()),
+                SceneCatalog.DESIGN,
+                SceneCatalog.CODING_PR,
+                body,
+                request,
+                null,
+                "设计文档已确认，正在后台按项目已绑定的工具和仓库启动编码。完成后才会进入编码环节，不会自动合并。",
+                notices);
     }
 
     private PendingStart confirmCoding(
@@ -470,12 +481,16 @@ public class ArtifactFlowService {
             String defectId = "BUGFIX".equals(type)
                     ? (existingDefectOrNull(requirement.getId()) == null ? null : existingDefectOrNull(requirement.getId()).getId())
                     : null;
-            TaskView created = tryCreateCodingTask(user, requirement, type, defectId, request, notices);
-            if (created != null) {
-                notices.add("已按项目绑定补建编码任务并尝试启动。");
-                return new PendingStart(created.id(), notices);
-            }
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "还没有编码任务，不能确认 Draft PR。请先在项目管理中补全仓库和工具绑定。");
+            return enqueueStartCoding(
+                    user,
+                    requirement,
+                    keyForCoding(requirement),
+                    keyForCoding(requirement),
+                    request == null ? null : request.body(),
+                    request,
+                    defectId,
+                    "正在后台按项目绑定补建编码任务并启动。失败会停在当前环节并展示原因。",
+                    notices);
         }
         if (List.of("PENDING", "PREPARING", "RUNNING", "WAITING_USER", "VERIFYING").contains(pending.getStatus())) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "编码尚未完成，请等待 Draft PR 就绪后再确认。平台不会假装编码已经跑完。");
@@ -563,6 +578,7 @@ public class ArtifactFlowService {
         boolean openDefects = hasStatus(requirement.getId(), "OPEN", "IN_FIX");
         boolean fixedDefects = hasStatus(requirement.getId(), "FIXED");
         List<String> keys = scene.artifactKeys();
+        ArtifactGenerationJob job = latestJob(requirement.getId());
         String currentKey = resolveCurrentKey(requirement, keys);
         int currentIdx = keys.indexOf(currentKey);
         if (currentIdx < 0) {
@@ -580,7 +596,7 @@ public class ArtifactFlowService {
             } else if (RequirementStatusMachine.isClosed(requirement.getStatus()) && i != currentIdx) {
                 state = i < currentIdx ? "done" : "todo";
             }
-            items.add(toItem(requirement, detail, key, state, key.equals(currentKey) || "current".equals(state), keys));
+            items.add(toItem(requirement, detail, key, state, key.equals(currentKey) || "current".equals(state), keys, job));
         }
         List<ArtifactGroupView> groups = List.of(
                 groupOf("需求准备", items),
@@ -621,7 +637,8 @@ public class ArtifactFlowService {
                 bindingGaps,
                 documentReferencesFor(project, currentKey),
                 notices == null ? List.of() : List.copyOf(notices),
-                closeAction(requirement, tasks));
+                closeAction(requirement, tasks),
+                toGenerationView(job, keys));
     }
 
     private CloseActionView closeAction(Requirement requirement, List<TaskView> tasks) {
@@ -692,17 +709,22 @@ public class ArtifactFlowService {
             String key,
             String state,
             boolean fillBody,
-            List<String> keys) {
+            List<String> keys,
+            ArtifactGenerationJob job) {
         String title = SceneCatalog.label(key);
         String body = fillBody || "done".equals(state) || "current".equals(state) ? bodyFor(requirement, detail, key) : "";
         boolean current = "current".equals(state);
+        boolean generating = job != null && job.active() && key.equals(job.getFromArtifactKey());
+        boolean failed = job != null && job.failed() && key.equals(job.getFromArtifactKey()) && !nextReady(requirement, job);
         boolean editable = current
+                && !generating
                 && !RequirementStatusMachine.isReleased(requirement.getStatus())
                 && !RequirementStatusMachine.isClosed(requirement.getStatus())
                 && (SceneCatalog.isSpecKey(key)
                         || SceneCatalog.DESIGN.equals(key)
                         || SceneCatalog.isVersionedKey(key));
         boolean confirmable = current
+                && !generating
                 && !RequirementStatusMachine.isReleased(requirement.getStatus())
                 && !RequirementStatusMachine.isClosed(requirement.getStatus());
         if (SceneCatalog.RELEASE.equals(key)
@@ -721,8 +743,8 @@ public class ArtifactFlowService {
                 contentType,
                 editable,
                 confirmable,
-                confirmLabelFor(key, keys),
-                hintFor(key, requirement.getStatus()),
+                confirmLabelFor(key, keys, failed ? job : null),
+                hintFor(key, requirement.getStatus(), job),
                 SceneCatalog.isVersionedKey(key) ? workbenchFor(requirement.getId(), key, body) : null);
     }
 
@@ -1123,7 +1145,21 @@ public class ArtifactFlowService {
         return new ArtifactGroupView(name, items.stream().filter(item -> name.equals(item.group())).toList());
     }
 
-    private static String hintFor(String key, String status) {
+    private static String hintFor(String key, String status, ArtifactGenerationJob job) {
+        if (job != null && job.active() && key.equals(job.getFromArtifactKey())) {
+            return "正在生成「"
+                    + SceneCatalog.label(job.getToArtifactKey())
+                    + "」，完成后会进入该环节。你可以继续浏览工作台，不用在这里等待。";
+        }
+        if (job != null && job.failed() && key.equals(job.getFromArtifactKey())) {
+            return "生成「"
+                    + SceneCatalog.label(job.getToArtifactKey())
+                    + "」失败"
+                    + (notBlank(job.getErrorMessage()) ? "：" + job.getErrorMessage() : "")
+                    + "。当前仍停在已确认的「"
+                    + SceneCatalog.label(key)
+                    + "」。可重试，或先直接编辑 / 按意见更新。";
+        }
         return switch (key) {
             case SceneCatalog.REQUIREMENT, SceneCatalog.DEFECT -> "系统已按场景生成说明。确认即可进入下一环节；要改就直接改原文，或在下面写一句修改意见。";
             case SceneCatalog.PROTOTYPE -> "确认原型图后将进入设计稿，不会开始编码，也不会自动合并。可用对话继续改，或直接编辑 HTML。";
@@ -1305,21 +1341,569 @@ public class ArtifactFlowService {
     }
 
 
+
+    private PendingStart enqueueGenerateNext(
+            AuthUser user,
+            Requirement requirement,
+            String fromKey,
+            String toKey,
+            String sourceBody,
+            ConfirmArtifactRequest request,
+            List<String> notices) {
+        String target = notBlank(toKey) ? toKey : SceneCatalog.DESIGN;
+        ArtifactGenerationJob job = insertJob(
+                user,
+                requirement,
+                fromKey,
+                target,
+                ArtifactGenerationJob.GENERATE_NEXT,
+                sourceBody,
+                request,
+                null);
+        notices.add(generateQueuedNotice(fromKey, target));
+        return new PendingStart(null, job.getId(), notices);
+    }
+
+    private PendingStart enqueueStartCoding(
+            AuthUser user,
+            Requirement requirement,
+            String fromKey,
+            String toKey,
+            String sourceBody,
+            ConfirmArtifactRequest request,
+            String defectId,
+            String notice,
+            List<String> notices) {
+        ArtifactGenerationJob job = insertJob(
+                user,
+                requirement,
+                fromKey,
+                notBlank(toKey) ? toKey : keyForCoding(requirement),
+                ArtifactGenerationJob.START_CODING,
+                sourceBody,
+                request,
+                defectId);
+        notices.add(notice);
+        return new PendingStart(null, job.getId(), notices);
+    }
+
+    private ArtifactGenerationJob insertJob(
+            AuthUser user,
+            Requirement requirement,
+            String fromKey,
+            String toKey,
+            String jobType,
+            String sourceBody,
+            ConfirmArtifactRequest request,
+            String defectId) {
+        if (activeJob(requirement.getId()) != null) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "正在生成下一环节，请稍候，不要重复确认");
+        }
+        ArtifactGenerationJob job = new ArtifactGenerationJob();
+        job.setId(UUID.randomUUID().toString());
+        job.setRequirementId(requirement.getId());
+        job.setFromArtifactKey(fromKey);
+        job.setToArtifactKey(toKey);
+        job.setJobType(jobType);
+        job.setStatus(ArtifactGenerationJob.PENDING);
+        job.setSourceBody(sourceBody);
+        job.setTitle(request != null ? request.title() : null);
+        job.setComment(request != null ? request.comment() : null);
+        job.setTaskTitles(encodeTaskTitles(request, defectId));
+        job.setRequestedBy(user.userId());
+        job.setCreatedAt(Instant.now());
+        artifactGenerationJobMapper.insert(job);
+        recordAction(
+                user,
+                requirement,
+                "ARTIFACT_GENERATE_QUEUED",
+                "已确认「" + SceneCatalog.label(fromKey) + "」，排队生成「" + SceneCatalog.label(toKey) + "」");
+        return job;
+    }
+
+    private static String generateQueuedNotice(String fromKey, String toKey) {
+        String suffix = SceneCatalog.isCodingKey(toKey)
+                ? "完成后会进入该环节；失败则停在当前已确认节点并展示原因。你可以继续浏览工作台。"
+                : "完成后会进入该环节；失败则停在当前已确认节点并展示原因。不会开始编码，也不会自动合并。你可以继续浏览工作台。";
+        return SceneCatalog.label(fromKey) + "已确认，正在后台生成" + SceneCatalog.label(toKey) + "。" + suffix;
+    }
+
+    private void scheduleProcess(String jobId) {
+        if (!notBlank(jobId) || artifactGenerationExecutor == null) {
+            return;
+        }
+        Runnable task = () -> {
+            try {
+                processJob(jobId);
+            } catch (RuntimeException ex) {
+                log.warn("后台生成任务失败 job={}: {}", jobId, messageOf(ex));
+            }
+        };
+        if (TransactionSynchronizationManager.isSynchronizationActive()) {
+            TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                @Override
+                public void afterCommit() {
+                    artifactGenerationExecutor.execute(task);
+                }
+            });
+        } else {
+            artifactGenerationExecutor.execute(task);
+        }
+    }
+
+    public int processPendingJobs() {
+        List<ArtifactGenerationJob> pending = artifactGenerationJobMapper.selectList(
+                new LambdaQueryWrapper<ArtifactGenerationJob>()
+                        .eq(ArtifactGenerationJob::getStatus, ArtifactGenerationJob.PENDING)
+                        .orderByAsc(ArtifactGenerationJob::getCreatedAt)
+                        .last("limit 5"))
+                .stream()
+                .filter(item -> ArtifactGenerationJob.PENDING.equals(item.getStatus()))
+                .sorted((a, b) -> createdAt(a).compareTo(createdAt(b)))
+                .limit(5)
+                .toList();
+        int n = 0;
+        for (ArtifactGenerationJob job : pending) {
+            try {
+                if (processJob(job.getId())) {
+                    n++;
+                }
+            } catch (RuntimeException ex) {
+                log.warn("处理排队生成失败 job={}: {}", job.getId(), messageOf(ex));
+            }
+        }
+        return n;
+    }
+
+    public int failInterruptedRunningJobs() {
+        return failRunningOlderThan(Duration.ZERO);
+    }
+
+    public int failStaleRunningJobs(Duration timeout) {
+        return failRunningOlderThan(timeout == null ? Duration.ofMinutes(15) : timeout);
+    }
+
+    public boolean processJob(String jobId) {
+        if (!notBlank(jobId) || !claimJob(jobId)) {
+            return false;
+        }
+        ArtifactGenerationJob job = artifactGenerationJobMapper.selectById(jobId);
+        if (job == null) {
+            return false;
+        }
+        try {
+            AuthUser user = authService.requireUser(job.getRequestedBy());
+            Requirement requirement = requireRequirement(job.getRequirementId());
+            if (RequirementStatusMachine.isClosed(requirement.getStatus())) {
+                failJob(job, "需求已关闭，已停止生成下一环节。");
+                return true;
+            }
+            if (RequirementStatusMachine.isReleased(requirement.getStatus())) {
+                failJob(job, "需求已发布，已停止生成下一环节。");
+                return true;
+            }
+            if (ArtifactGenerationJob.START_CODING.equals(job.getJobType())) {
+                runStartCoding(user, requirement, job);
+            } else {
+                runGenerateNext(user, requirement, job);
+            }
+            return true;
+        } catch (RuntimeException ex) {
+            failJob(job, messageOf(ex));
+            return true;
+        }
+    }
+
+    private boolean claimJob(String jobId) {
+        ArtifactGenerationJob job = artifactGenerationJobMapper.selectById(jobId);
+        if (job == null || !ArtifactGenerationJob.PENDING.equals(job.getStatus())) {
+            return false;
+        }
+        Instant now = Instant.now();
+        job.setStatus(ArtifactGenerationJob.RUNNING);
+        job.setStartedAt(now);
+        job.setHeartbeatAt(now);
+        artifactGenerationJobMapper.updateById(job);
+        return true;
+    }
+
+    private void runGenerateNext(AuthUser user, Requirement requirement, ArtifactGenerationJob job) {
+        String toKey = job.getToArtifactKey();
+        String source = notBlank(job.getSourceBody())
+                ? job.getSourceBody()
+                : currentBody(requirement, job.getFromArtifactKey());
+        if (SceneCatalog.PROTOTYPE.equals(toKey)) {
+            if (currentArtifact(requirement.getId(), SceneCatalog.PROTOTYPE) == null) {
+                GeneratedText generated = generateForKey(
+                        user, requirement, SceneCatalog.PROTOTYPE, defaultGenerateHint(SceneCatalog.PROTOTYPE), source);
+                if (!generated.ok()) {
+                    failJob(job, generated.error());
+                    return;
+                }
+                persistVersion(user, requirement, SceneCatalog.PROTOTYPE, generated.text(), "text/html", "MODEL", null);
+                appendMessage(
+                        user,
+                        requirement,
+                        SceneCatalog.PROTOTYPE,
+                        "system",
+                        "已根据需求说明生成第 1 版原型图，可继续用对话修改。",
+                        1);
+            }
+        } else if (SceneCatalog.VISUAL_DESIGN.equals(toKey)) {
+            if (currentArtifact(requirement.getId(), SceneCatalog.VISUAL_DESIGN) == null) {
+                String prototype = currentPrototypeHtml(requirement.getId());
+                GeneratedText generated = generateForKey(
+                        user,
+                        requirement,
+                        SceneCatalog.VISUAL_DESIGN,
+                        defaultGenerateHint(SceneCatalog.VISUAL_DESIGN),
+                        notBlank(prototype) ? prototype : source);
+                if (!generated.ok()) {
+                    failJob(job, generated.error());
+                    return;
+                }
+                persistVersion(
+                        user, requirement, SceneCatalog.VISUAL_DESIGN, generated.text(), "text/markdown", "MODEL", null);
+            }
+        } else if (SceneCatalog.DESIGN.equals(toKey)) {
+            if (currentDocumentBody(requirement.getId()) == null) {
+                GeneratedText generated = generateText(
+                        user, requirement, SceneCatalog.DESIGN, defaultGenerateHint(SceneCatalog.DESIGN), source);
+                if (!generated.ok()) {
+                    failJob(job, generated.error());
+                    return;
+                }
+                lifecycleService.saveDesignDocument(
+                        user,
+                        requirement.getId(),
+                        new SaveDocumentRequest(requirement.getTitle() + " 设计文档", generated.text()));
+            }
+        } else {
+            failJob(job, "不支持生成「" + SceneCatalog.label(toKey) + "」");
+            return;
+        }
+        advanceAfterSpecIfNeeded(user, requirement, job);
+        succeedJob(job);
+        recordAction(
+                user,
+                requireRequirement(requirement.getId()),
+                "ARTIFACT_GENERATE_DONE",
+                "已生成「" + SceneCatalog.label(toKey) + "」并进入该环节");
+    }
+
+    private void advanceAfterSpecIfNeeded(AuthUser user, Requirement requirement, ArtifactGenerationJob job) {
+        Requirement latest = requireRequirement(requirement.getId());
+        if (SceneCatalog.isSpecKey(job.getFromArtifactKey()) && "待需求评审".equals(latest.getStatus())) {
+            lifecycleService.reviewRequirement(
+                    user,
+                    latest.getId(),
+                    new ReviewDecisionRequest("APPROVED", job.getComment()));
+        }
+    }
+
+    private void runStartCoding(AuthUser user, Requirement requirement, ArtifactGenerationJob job) {
+        Requirement latest = requireRequirement(requirement.getId());
+        String previousStatus = latest.getStatus();
+        ConfirmArtifactRequest request = requestFrom(job);
+        String createdTaskId = null;
+        try {
+            if (SceneCatalog.isSpecKey(job.getFromArtifactKey()) && "待需求评审".equals(latest.getStatus())) {
+                lifecycleService.reviewRequirement(
+                        user,
+                        latest.getId(),
+                        new ReviewDecisionRequest("APPROVED", job.getComment()));
+                latest = requireRequirement(requirement.getId());
+            }
+            if (SceneCatalog.DESIGN.equals(job.getFromArtifactKey())) {
+                if ("设计中".equals(latest.getStatus())) {
+                    lifecycleService.submitDesignReview(user, latest.getId());
+                    latest = requireRequirement(requirement.getId());
+                }
+                if ("待设计评审".equals(latest.getStatus())) {
+                    lifecycleService.reviewDesignDocument(
+                            user,
+                            latest.getId(),
+                            new ReviewDecisionRequest("APPROVED", job.getComment()));
+                    latest = requireRequirement(requirement.getId());
+                }
+            }
+            String type = "BUGFIX".equals(SceneCatalog.normalizeScene(latest.getSceneKey())) ? "BUGFIX" : "IMPLEMENT";
+            String defectId = decodeDefectId(job.getTaskTitles());
+            TaskView task = tryCreateCodingTask(user, latest, type, defectId, request, new ArrayList<>());
+            if (task == null) {
+                revertStatus(latest.getId(), previousStatus);
+                failJob(job, "还不能自动创建编码任务。请在项目管理中补全仓库和工具绑定后重试。");
+                return;
+            }
+            createdTaskId = task.id();
+            var started = taskSessionService.start(
+                    user,
+                    task.id(),
+                    new TaskActionRequest("已按项目绑定的工具和仓库自动开工，不再单独创建任务或重新选择绑定"));
+            succeedJob(job);
+            recordAction(
+                    user,
+                    requireRequirement(requirement.getId()),
+                    "ARTIFACT_CODING_STARTED",
+                    "已按项目绑定启动编码，任务状态：" + started.taskStatus());
+        } catch (RuntimeException ex) {
+            if (createdTaskId != null) {
+                cancelQuietly(user, createdTaskId);
+            }
+            revertStatus(requirement.getId(), previousStatus);
+            failJob(job, messageOf(ex));
+        }
+    }
+
+    private void cancelQuietly(AuthUser user, String taskId) {
+        try {
+            taskService.cancel(user, taskId, new TaskActionRequest("启动编码失败，已取消刚创建的任务"));
+        } catch (RuntimeException ex) {
+            log.warn("启动失败后取消任务未成功 task={}: {}", taskId, messageOf(ex));
+        }
+    }
+
+    private void revertStatus(String requirementId, String previousStatus) {
+        if (!notBlank(previousStatus)) {
+            return;
+        }
+        Requirement latest = requireRequirement(requirementId);
+        if (previousStatus.equals(latest.getStatus())) {
+            return;
+        }
+        if (RequirementStatusMachine.isClosed(latest.getStatus())
+                || RequirementStatusMachine.isReleased(latest.getStatus())
+                || "已完成".equals(latest.getStatus())) {
+            return;
+        }
+        latest.setStatus(previousStatus);
+        latest.setStatusLocked(false);
+        requirementMapper.updateById(latest);
+    }
+
+    private void succeedJob(ArtifactGenerationJob job) {
+        job.setStatus(ArtifactGenerationJob.SUCCEEDED);
+        job.setErrorMessage(null);
+        job.setFinishedAt(Instant.now());
+        job.setHeartbeatAt(Instant.now());
+        artifactGenerationJobMapper.updateById(job);
+    }
+
+    private void failJob(ArtifactGenerationJob job, String error) {
+        job.setStatus(ArtifactGenerationJob.FAILED);
+        job.setErrorMessage(UpstreamCallErrors.userFacing(error));
+        job.setFinishedAt(Instant.now());
+        job.setHeartbeatAt(Instant.now());
+        artifactGenerationJobMapper.updateById(job);
+        log.warn(
+                "生成下一环节失败 requirement={} from={} to={}: {}",
+                job.getRequirementId(),
+                job.getFromArtifactKey(),
+                job.getToArtifactKey(),
+                job.getErrorMessage());
+    }
+
+    private int failRunningOlderThan(Duration timeout) {
+        Instant cutoff = Instant.now().minus(timeout == null ? Duration.ZERO : timeout);
+        List<ArtifactGenerationJob> running = artifactGenerationJobMapper.selectList(
+                new LambdaQueryWrapper<ArtifactGenerationJob>()
+                        .eq(ArtifactGenerationJob::getStatus, ArtifactGenerationJob.RUNNING))
+                .stream()
+                .filter(item -> ArtifactGenerationJob.RUNNING.equals(item.getStatus()))
+                .toList();
+        int n = 0;
+        for (ArtifactGenerationJob job : running) {
+            Instant marker = job.getHeartbeatAt() != null
+                    ? job.getHeartbeatAt()
+                    : job.getStartedAt() != null ? job.getStartedAt() : job.getCreatedAt();
+            if (marker != null && marker.isAfter(cutoff) && !timeout.isZero()) {
+                continue;
+            }
+            failJob(job, "生成被中断，请重试。当前仍停在已确认的环节。");
+            n++;
+        }
+        return n;
+    }
+
+    private ArtifactGenerationJob activeJob(String requirementId) {
+        return jobsOf(requirementId).stream()
+                .filter(ArtifactGenerationJob::active)
+                .max((a, b) -> createdAt(a).compareTo(createdAt(b)))
+                .orElse(null);
+    }
+
+    private ArtifactGenerationJob latestJob(String requirementId) {
+        return jobsOf(requirementId).stream()
+                .max((a, b) -> createdAt(a).compareTo(createdAt(b)))
+                .orElse(null);
+    }
+
+    private List<ArtifactGenerationJob> jobsOf(String requirementId) {
+        List<ArtifactGenerationJob> rows = artifactGenerationJobMapper.selectList(
+                new LambdaQueryWrapper<ArtifactGenerationJob>()
+                        .eq(ArtifactGenerationJob::getRequirementId, requirementId)
+                        .orderByDesc(ArtifactGenerationJob::getCreatedAt));
+        if (rows == null) {
+            return List.of();
+        }
+        return rows.stream()
+                .filter(item -> requirementId.equals(item.getRequirementId()))
+                .toList();
+    }
+
+    private static Instant createdAt(ArtifactGenerationJob job) {
+        return job.getCreatedAt() == null ? Instant.EPOCH : job.getCreatedAt();
+    }
+
+    private ArtifactGenerationJob blockingJob(String requirementId) {
+        ArtifactGenerationJob job = latestJob(requirementId);
+        if (job == null) {
+            return null;
+        }
+        if (job.active()) {
+            return job;
+        }
+        if (job.failed() && !nextReady(requireRequirement(requirementId), job)) {
+            return job;
+        }
+        return null;
+    }
+
+    private boolean nextReady(Requirement requirement, ArtifactGenerationJob job) {
+        if (job == null || !notBlank(job.getToArtifactKey())) {
+            return false;
+        }
+        String toKey = job.getToArtifactKey();
+        if (ArtifactGenerationJob.START_CODING.equals(job.getJobType())
+                || SceneCatalog.isCodingKey(toKey)) {
+            CodingTask task = activeCodingTask(requirement.getId());
+            return task != null
+                    && !List.of("CANCELLED", "FAILED", "PENDING").contains(task.getStatus());
+        }
+        if (SceneCatalog.DESIGN.equals(toKey)) {
+            return currentDocumentBody(requirement.getId()) != null;
+        }
+        if (SceneCatalog.isVersionedKey(toKey)) {
+            return currentArtifact(requirement.getId(), toKey) != null;
+        }
+        return false;
+    }
+
+    private GenerationView toGenerationView(ArtifactGenerationJob job, List<String> keys) {
+        if (job == null || ArtifactGenerationJob.SUCCEEDED.equals(job.getStatus())) {
+            return null;
+        }
+        if (job.failed() && nextReady(requireRequirement(job.getRequirementId()), job)) {
+            return null;
+        }
+        String target = SceneCatalog.label(job.getToArtifactKey());
+        String message;
+        if (job.active()) {
+            message = ArtifactGenerationJob.START_CODING.equals(job.getJobType())
+                    ? "正在后台启动编码，完成后才会进入编码环节。"
+                    : "正在后台生成「" + target + "」，完成后会进入该环节。";
+        } else {
+            message = (ArtifactGenerationJob.START_CODING.equals(job.getJobType())
+                            ? "启动编码失败"
+                            : "生成「" + target + "」失败")
+                    + (notBlank(job.getErrorMessage()) ? "：" + job.getErrorMessage() : "")
+                    + "。当前仍停在已确认的「"
+                    + SceneCatalog.label(job.getFromArtifactKey())
+                    + "」。";
+        }
+        return new GenerationView(
+                job.getId(),
+                job.getJobType(),
+                job.getStatus(),
+                job.getFromArtifactKey(),
+                job.getToArtifactKey(),
+                message,
+                job.getErrorMessage(),
+                job.getStartedAt(),
+                job.getFinishedAt());
+    }
+
+    public List<ArtifactGenerationJob> latestJobsFor(List<String> requirementIds) {
+        if (requirementIds == null || requirementIds.isEmpty()) {
+            return List.of();
+        }
+        return artifactGenerationJobMapper.selectList(
+                new LambdaQueryWrapper<ArtifactGenerationJob>()
+                        .in(ArtifactGenerationJob::getRequirementId, requirementIds)
+                        .orderByDesc(ArtifactGenerationJob::getCreatedAt));
+    }
+
+    private static String keyForCoding(Requirement requirement) {
+        return SceneCatalog.BUGFIX.equals(SceneCatalog.normalizeScene(requirement.getSceneKey()))
+                ? SceneCatalog.FIX_PR
+                : SceneCatalog.CODING_PR;
+    }
+
+    private static String encodeTaskTitles(ConfirmArtifactRequest request, String defectId) {
+        StringBuilder out = new StringBuilder();
+        if (defectId != null && !defectId.isBlank()) {
+            out.append("defect:").append(defectId.trim());
+        }
+        if (request != null && request.taskTitles() != null) {
+            for (String title : request.taskTitles()) {
+                if (title == null || title.isBlank()) {
+                    continue;
+                }
+                if (out.length() > 0) {
+                    out.append('\n');
+                }
+                out.append(title.trim());
+            }
+        }
+        return out.length() == 0 ? null : out.toString();
+    }
+
+    private static String decodeDefectId(String taskTitles) {
+        if (taskTitles == null || taskTitles.isBlank()) {
+            return null;
+        }
+        for (String line : taskTitles.split("\\n")) {
+            if (line.startsWith("defect:")) {
+                String id = line.substring("defect:".length()).trim();
+                return id.isBlank() ? null : id;
+            }
+        }
+        return null;
+    }
+
+    private static ConfirmArtifactRequest requestFrom(ArtifactGenerationJob job) {
+        List<String> titles = new ArrayList<>();
+        if (notBlank(job.getTaskTitles())) {
+            for (String line : job.getTaskTitles().split("\\n")) {
+                if (line.startsWith("defect:")) {
+                    continue;
+                }
+                if (!line.isBlank()) {
+                    titles.add(line.trim());
+                }
+            }
+        }
+        return new ConfirmArtifactRequest(
+                job.getTitle(),
+                job.getSourceBody(),
+                job.getComment(),
+                titles.isEmpty() ? null : titles,
+                null,
+                null,
+                null);
+    }
+
     private PendingStart startNextAfterSpec(
+
             AuthUser user, Requirement requirement, String specBody, String next, List<String> notices) {
-        if (SceneCatalog.PROTOTYPE.equals(next)) {
-            ensurePrototypeDraft(user, requirement, specBody, notices);
-            notices.add("需求说明已确认，正在生成原型图。确认原型图后才会进入设计稿，不会开始编码。");
-            return new PendingStart(null, notices);
-        }
-        if (SceneCatalog.VISUAL_DESIGN.equals(next)) {
-            ensureVisualDesignDraft(user, requirement, notices);
-            notices.add("需求说明已确认，正在生成设计稿。确认后才会进入设计文档，不会开始编码。");
-            return new PendingStart(null, notices);
-        }
-        ensureDesignDraft(user, requirement, specBody, notices);
-        notices.add("需求说明已确认，正在生成设计文档。");
-        return new PendingStart(null, notices);
+        return enqueueGenerateNext(
+                user,
+                requirement,
+                SceneCatalog.firstKey(requirement.getSceneKey()),
+                next,
+                specBody,
+                null,
+                notices);
     }
 
     private PendingStart confirmPrototype(
@@ -1338,14 +1922,26 @@ public class ArtifactFlowService {
         List<String> keys = sceneKeys(user, requirement);
         String next = SceneCatalog.nextKey(keys, SceneCatalog.PROTOTYPE);
         if (SceneCatalog.VISUAL_DESIGN.equals(next) || (next == null && keys.contains(SceneCatalog.VISUAL_DESIGN))) {
-            ensureVisualDesignDraft(user, requireRequirement(requirement.getId()), notices);
-            notices.add("原型图已确认，正在生成设计稿。确认设计稿后才会进入设计文档，不会开始编码。");
-        } else if (SceneCatalog.DESIGN.equals(next) || keys.contains(SceneCatalog.DESIGN)) {
-            ensureDesignDraft(user, requireRequirement(requirement.getId()), currentBody(requirement, SceneCatalog.firstKey(requirement.getSceneKey())), notices);
-            notices.add("原型图已确认，正在生成设计文档。确认设计文档后才会开始编码。");
-        } else {
-            notices.add("原型图已确认。当前场景没有后续的设计稿或设计文档。");
+            return enqueueGenerateNext(
+                    user,
+                    requireRequirement(requirement.getId()),
+                    SceneCatalog.PROTOTYPE,
+                    SceneCatalog.VISUAL_DESIGN,
+                    body,
+                    request,
+                    notices);
         }
+        if (SceneCatalog.DESIGN.equals(next) || keys.contains(SceneCatalog.DESIGN)) {
+            return enqueueGenerateNext(
+                    user,
+                    requireRequirement(requirement.getId()),
+                    SceneCatalog.PROTOTYPE,
+                    SceneCatalog.DESIGN,
+                    currentBody(requirement, SceneCatalog.firstKey(requirement.getSceneKey())),
+                    request,
+                    notices);
+        }
+        notices.add("原型图已确认。当前场景没有后续的设计稿或设计文档。");
         return new PendingStart(null, notices);
     }
 
@@ -1362,9 +1958,14 @@ public class ArtifactFlowService {
             persistVersion(user, requirement, SceneCatalog.VISUAL_DESIGN, body, "text/markdown", "USER_EDIT", null);
         }
         markConfirmed(user, requirement.getId(), SceneCatalog.VISUAL_DESIGN);
-        ensureDesignDraft(user, requireRequirement(requirement.getId()), designSourceFor(requirement, body), notices);
-        notices.add("设计稿已确认，正在生成设计文档。确认设计文档后才会按绑定的工具和仓库开始编码。");
-        return new PendingStart(null, notices);
+        return enqueueGenerateNext(
+                user,
+                requireRequirement(requirement.getId()),
+                SceneCatalog.VISUAL_DESIGN,
+                SceneCatalog.DESIGN,
+                designSourceFor(requirement, body),
+                request,
+                notices);
     }
 
     private void ensurePrototypeDraft(AuthUser user, Requirement requirement, String specBody, List<String> notices) {
@@ -1455,6 +2056,10 @@ public class ArtifactFlowService {
     }
 
     private String resolveCurrentKey(Requirement requirement, List<String> keys) {
+        ArtifactGenerationJob job = blockingJob(requirement.getId());
+        if (job != null && notBlank(job.getFromArtifactKey())) {
+            return job.getFromArtifactKey();
+        }
         String status = requirement.getStatus();
         if (RequirementStatusMachine.isClosed(status)
                 && requirement.getClosedFromStatus() != null
@@ -1521,11 +2126,17 @@ public class ArtifactFlowService {
             if (SceneCatalog.isSpecKey(key)) {
                 continue;
             }
-            if (SceneCatalog.PROTOTYPE.equals(key) && !isConfirmed(requirement.getId(), key)) {
-                return SceneCatalog.PROTOTYPE;
+            if (SceneCatalog.PROTOTYPE.equals(key)) {
+                if (currentArtifact(requirement.getId(), key) == null || !isConfirmed(requirement.getId(), key)) {
+                    return SceneCatalog.PROTOTYPE;
+                }
+                continue;
             }
-            if (SceneCatalog.VISUAL_DESIGN.equals(key) && !isConfirmed(requirement.getId(), key)) {
-                return SceneCatalog.VISUAL_DESIGN;
+            if (SceneCatalog.VISUAL_DESIGN.equals(key)) {
+                if (currentArtifact(requirement.getId(), key) == null || !isConfirmed(requirement.getId(), key)) {
+                    return SceneCatalog.VISUAL_DESIGN;
+                }
+                continue;
             }
             if (SceneCatalog.DESIGN.equals(key)) {
                 return SceneCatalog.DESIGN;
@@ -1705,7 +2316,13 @@ public class ArtifactFlowService {
                 SceneCatalog.PROTOTYPE.equals(key) ? PrototypeHtml.listPages(html) : List.of());
     }
 
-    private static String confirmLabelFor(String key, List<String> keys) {
+    private static String confirmLabelFor(String key, List<String> keys, ArtifactGenerationJob failedJob) {
+        if (failedJob != null && failedJob.failed() && notBlank(failedJob.getToArtifactKey())) {
+            if (ArtifactGenerationJob.START_CODING.equals(failedJob.getJobType())) {
+                return "重试启动编码";
+            }
+            return "重试生成" + SceneCatalog.label(failedJob.getToArtifactKey());
+        }
         String next = SceneCatalog.nextKey(keys, key);
         if (SceneCatalog.REQUIREMENT.equals(key)) {
             if (SceneCatalog.PROTOTYPE.equals(next)) {
@@ -1808,10 +2425,13 @@ public class ArtifactFlowService {
     }
 
     private static String messageOf(Exception ex) {
+        String raw;
         if (ex instanceof ResponseStatusException status && status.getReason() != null) {
-            return status.getReason();
+            raw = status.getReason();
+        } else {
+            raw = ex.getMessage() == null ? ex.getClass().getSimpleName() : ex.getMessage();
         }
-        return ex.getMessage() == null ? ex.getClass().getSimpleName() : ex.getMessage();
+        return UpstreamCallErrors.userFacing(raw);
     }
 
     record GeneratedText(String text, String error) {
@@ -1828,7 +2448,11 @@ public class ArtifactFlowService {
         }
     }
 
-    record PendingStart(String taskIdToStart, List<String> notices) {}
+    record PendingStart(String taskIdToStart, String jobId, List<String> notices) {
+        PendingStart(String taskIdToStart, List<String> notices) {
+            this(taskIdToStart, null, notices);
+        }
+    }
 
     public record ArtifactActionResult(
             ArtifactBoardView board, String startedTaskId, String startedTaskStatus, List<String> notices) {}
@@ -1849,7 +2473,19 @@ public class ArtifactFlowService {
             List<String> bindingGaps,
             List<DocumentReference> documentReferences,
             List<String> notices,
-            CloseActionView closeAction) {}
+            CloseActionView closeAction,
+            GenerationView generation) {}
+
+    public record GenerationView(
+            String jobId,
+            String jobType,
+            String status,
+            String fromArtifactKey,
+            String toArtifactKey,
+            String message,
+            String error,
+            Instant startedAt,
+            Instant finishedAt) {}
 
     public record CloseActionView(
             boolean closable,

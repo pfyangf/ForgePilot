@@ -90,6 +90,9 @@
             </div>
             <span class="fp-status-tag" :class="toneClass(row.status)">{{ row.status }}</span>
           </div>
+          <p v-if="generationCaption(row)" class="fp-pipe-card__gen" :class="{ 'is-failed': isGenerationFailed(row) }">
+            {{ generationCaption(row) }}
+          </p>
           <MiniFlow :status="String(row.status)" :scene="row.sceneKey" />
         </button>
       </div>
@@ -250,7 +253,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from 'vue'
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { CircleCheck, Plus, Refresh, Search, Stamp, VideoPlay, Warning } from '@element-plus/icons-vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
@@ -330,6 +333,38 @@ function progressClass(row: { id: string }) {
   const progress = store.progress(row.id)
   if (!progress.total || progress.done === 0) return 'is-empty'
   return progress.done >= progress.total ? '' : 'is-partial'
+}
+
+function isGenerating(row: { generationStatus?: string | null }) {
+  return row.generationStatus === 'PENDING' || row.generationStatus === 'RUNNING'
+}
+
+function isGenerationFailed(row: { generationStatus?: string | null }) {
+  return row.generationStatus === 'FAILED'
+}
+
+function generationCaption(row: { generationStatus?: string | null; generationTargetKey?: string | null; generationError?: string | null }) {
+  if (isGenerating(row)) {
+    return row.generationTargetKey ? `正在生成${labelOf(row.generationTargetKey)}，完成后会进入该环节` : '正在后台生成下一环节'
+  }
+  if (isGenerationFailed(row)) {
+    const target = row.generationTargetKey ? `「${labelOf(row.generationTargetKey)}」` : '下一环节'
+    return `生成${target}失败${row.generationError ? `：${row.generationError}` : ''}，仍停在当前已确认节点`
+  }
+  return ''
+}
+
+function labelOf(key: string) {
+  const labels: Record<string, string> = {
+    REQUIREMENT: '需求说明',
+    DEFECT: '缺陷说明',
+    PROTOTYPE: '原型图',
+    VISUAL_DESIGN: '设计稿',
+    DESIGN: '设计文档',
+    CODING_PR: '编码',
+    FIX_PR: '修复',
+  }
+  return labels[key] || key
 }
 
 function toneClass(status: string) {
@@ -523,6 +558,27 @@ async function startRequirement() {
   }
 }
 
+const POLL_MS = 2500
+let pollTimer: ReturnType<typeof setInterval> | null = null
+
+function stopWorkbenchPolling() {
+  if (pollTimer != null) {
+    clearInterval(pollTimer)
+    pollTimer = null
+  }
+}
+
+function startWorkbenchPolling() {
+  if (pollTimer != null) return
+  pollTimer = setInterval(() => {
+    void store.refreshSilent()
+  }, POLL_MS)
+}
+
+const hasGeneratingRequirement = computed(() =>
+  store.visibleRequirements.some((item) => item.generationStatus === 'PENDING' || item.generationStatus === 'RUNNING'),
+)
+
 onMounted(() => {
   if (auth.isAuthenticated) {
     void store.load('waiting')
@@ -538,9 +594,29 @@ watch(
     }
   },
 )
+
+watch(
+  hasGeneratingRequirement,
+  (generating) => {
+    if (generating) startWorkbenchPolling()
+    else stopWorkbenchPolling()
+  },
+)
+
+onUnmounted(() => {
+  stopWorkbenchPolling()
+})
 </script>
 
 <style scoped>
+.fp-pipe-card__gen {
+  margin: 6px 0 0;
+  font-size: 12px;
+  color: var(--fp-color-accent, #007aff);
+}
+.fp-pipe-card__gen.is-failed {
+  color: var(--fp-color-danger, #ff3b30);
+}
 .toolbar {
   display: flex;
   gap: var(--fp-space-3);

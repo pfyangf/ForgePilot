@@ -65,6 +65,10 @@ forgepilot:
     workspace-retention:
       enabled: ${FORGEPILOT_WORKER_RETENTION:true}
       delay-ms: 60000
+    artifact-generation:
+      enabled: ${FORGEPILOT_WORKER_ARTIFACT_GEN:true}
+      delay-ms: 2000
+      stale-ms: 900000
   minio:
     enabled: ${FORGEPILOT_MINIO_ENABLED:false}
     endpoint: ${FORGEPILOT_MINIO_ENDPOINT:http://localhost:19000}

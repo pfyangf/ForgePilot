@@ -36,6 +36,9 @@ export interface WorkRequirement {
   suggestedTaskTitles?: string[]
   taskType?: string
   defectId?: string
+  generationStatus?: string | null
+  generationTargetKey?: string | null
+  generationError?: string | null
 }
 
 export interface CheckoutInfo {

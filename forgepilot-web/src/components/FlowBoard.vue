@@ -9,6 +9,7 @@
         <span><i class="done"></i>已完成</span>
         <span><i class="now"></i>进行中</span>
         <span><i class="todo"></i>未开始</span>
+        <span><i class="gen"></i>生成中</span>
       </div>
     </div>
     <div class="fp-flow-canvas">
@@ -19,9 +20,9 @@
             <template v-for="(stage, index) in group.artifacts" :key="stage.key">
               <button
                 class="fp-flow-node"
-                :class="`is-${stage.state}`"
+                :class="nodeClass(stage)"
                 type="button"
-                :title="stage.label"
+                :title="nodeTitle(stage)"
                 @click="emit('select', stage.key)"
               >
                 <span class="fp-flow-node__orb" aria-hidden="true">
@@ -35,7 +36,7 @@
                     <circle cx="6" cy="6" r="3.1" stroke="currentColor" stroke-width="1.4" />
                   </svg>
                 </span>
-                <span class="fp-flow-node__name">{{ stage.label }}</span>
+                <span class="fp-flow-node__name">{{ nodeLabel(stage) }}</span>
               </button>
               <span
                 v-if="index < group.artifacts.length - 1"
@@ -60,6 +61,8 @@ const props = defineProps<{
   scene?: string
   title?: string
   artifactKeys?: string[]
+  generatingKey?: string
+  generationFailedKey?: string
 }>()
 
 const emit = defineEmits<{ select: [stage: string] }>()
@@ -75,5 +78,23 @@ function edgeOf(key: string, index: number, artifacts: Array<{ key: string; stat
   if (artifacts[index].state === 'done') return 'done'
   if (artifacts[index].state === 'current') return 'current'
   return 'todo'
+}
+
+function nodeClass(stage: { key: string; state: string }) {
+  if (props.generatingKey && stage.key === props.generatingKey) return 'is-generating'
+  if (props.generationFailedKey && stage.key === props.generationFailedKey) return 'is-gen-failed'
+  return `is-${stage.state}`
+}
+
+function nodeLabel(stage: { key: string; label: string }) {
+  if (props.generatingKey && stage.key === props.generatingKey) return `${stage.label}（生成中）`
+  if (props.generationFailedKey && stage.key === props.generationFailedKey) return `${stage.label}（未生成）`
+  return stage.label
+}
+
+function nodeTitle(stage: { key: string; label: string }) {
+  if (props.generatingKey && stage.key === props.generatingKey) return `${stage.label}正在后台生成`
+  if (props.generationFailedKey && stage.key === props.generationFailedKey) return `${stage.label}生成失败，仍停在当前已确认节点`
+  return stage.label
 }
 </script>

@@ -19,6 +19,22 @@
       :title="notice"
     />
     <el-alert
+      v-if="isGenerating"
+      class="block"
+      type="info"
+      show-icon
+      :closable="false"
+      :title="board.generation?.message || '正在后台生成下一环节，完成后会自动进入。你可以继续浏览工作台。'"
+    />
+    <el-alert
+      v-else-if="generationFailed"
+      class="block"
+      type="error"
+      show-icon
+      :closable="false"
+      :title="board.generation?.message || board.generation?.error || '生成下一环节失败，仍停在当前已确认节点。'"
+    />
+    <el-alert
       v-if="board.bindingGaps.length"
       class="block"
       type="warning"
@@ -76,6 +92,8 @@
       :status="board.status"
       :scene="board.sceneKey"
       :artifact-keys="board.scene?.artifactKeys"
+      :generating-key="isGenerating ? board.generation?.toArtifactKey : ''"
+      :generation-failed-key="generationFailed ? board.generation?.toArtifactKey : ''"
       @select="onSelectArtifact"
     />
 
@@ -224,7 +242,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from 'vue'
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import DOMPurify from 'dompurify'
@@ -333,6 +351,17 @@ interface ArtifactBoard {
     runningTaskCount?: number
     hint?: string
   }
+  generation?: {
+    jobId?: string
+    jobType?: string
+    status?: string
+    fromArtifactKey?: string
+    toArtifactKey?: string
+    message?: string
+    error?: string
+    startedAt?: string
+    finishedAt?: string
+  } | null
 }
 
 const loading = ref(false)
@@ -363,6 +392,26 @@ const isTest = computed(() => focused.value?.key === 'TEST' || focused.value?.ke
 const isRelease = computed(() => focused.value?.key === 'RELEASE')
 const isPrototype = computed(() => focused.value?.key === 'PROTOTYPE')
 const showActionBar = computed(() => Boolean(focused.value && (focused.value.confirmable || focused.value.editable)))
+const isGenerating = computed(
+  () => board.value?.generation?.status === 'PENDING' || board.value?.generation?.status === 'RUNNING',
+)
+const generationFailed = computed(() => board.value?.generation?.status === 'FAILED')
+const POLL_MS = 2500
+let pollTimer: ReturnType<typeof setInterval> | null = null
+
+function stopPolling() {
+  if (pollTimer != null) {
+    clearInterval(pollTimer)
+    pollTimer = null
+  }
+}
+
+function startPolling() {
+  if (pollTimer != null) return
+  pollTimer = setInterval(() => {
+    void refreshBoardSilent()
+  }, POLL_MS)
+}
 const sceneLabel = computed(() => sceneName(board.value?.sceneKey))
 const previewHtml = computed(() => DOMPurify.sanitize(marked.parse(editBody.value || focused.value?.body || '') as string))
 const documentReferences = computed(() => board.value?.documentReferences || [])
@@ -412,21 +461,51 @@ async function reload() {
       apiFetch<{ requirement: { projectId: string; projectName: string; status: string } }>(`/api/v1/requirements/${props.id}`),
       apiFetch<ArtifactBoard>(`/api/v1/requirements/${props.id}/artifact-board`),
     ])
-    board.value = next
+    applyBoard(next, { jumpToCurrent: true })
     projectId.value = detail.requirement.projectId
     projectName.value = detail.requirement.projectName
-    focusedKey.value = next.currentArtifactKey
-    const current = next.artifacts.find((item) => item.key === next.currentArtifactKey) || next.current
-    editBody.value = current?.body || ''
-    editing.value = false
-    if (next.currentArtifactKey === 'RELEASE' || next.status === '已完成') {
-      await loadReleasePlan()
-    }
   } catch (err) {
     board.value = null
     error.value = err instanceof Error ? err.message : '加载失败'
   } finally {
     loading.value = false
+  }
+}
+
+function applyBoard(next: ArtifactBoard, opts?: { jumpToCurrent?: boolean; announce?: boolean }) {
+  const previousStatus = board.value?.generation?.status
+  board.value = next
+  if (opts?.jumpToCurrent || !focusedKey.value) {
+    focusedKey.value = next.currentArtifactKey
+  }
+  const current = next.artifacts.find((item) => item.key === focusedKey.value) || next.current
+  if (!editing.value) {
+    editBody.value = current?.body || ''
+  }
+  if (next.currentArtifactKey === 'RELEASE' || next.status === '已完成') {
+    void loadReleasePlan()
+  }
+  const nextStatus = next.generation?.status
+  if (opts?.announce && previousStatus && previousStatus !== 'SUCCEEDED' && previousStatus !== 'FAILED') {
+    if (!nextStatus || nextStatus === 'SUCCEEDED') {
+      notices.value = next.notices?.length ? next.notices : [`已生成${current?.label || '下一环节'}，请确认或修改。`]
+      error.value = ''
+      focusedKey.value = next.currentArtifactKey
+      editBody.value = (next.artifacts.find((item) => item.key === next.currentArtifactKey) || next.current)?.body || ''
+      ElMessage.success(notices.value[0])
+    } else if (nextStatus === 'FAILED') {
+      error.value = next.generation?.message || next.generation?.error || '生成下一环节失败'
+      ElMessage.error(error.value)
+    }
+  }
+}
+
+async function refreshBoardSilent() {
+  try {
+    const next = await apiFetch<ArtifactBoard>(`/api/v1/requirements/${props.id}/artifact-board`)
+    applyBoard(next, { jumpToCurrent: Boolean(isGenerating.value), announce: true })
+  } catch {
+    // keep the last board while polling
   }
 }
 
@@ -530,14 +609,13 @@ async function confirmCurrent() {
       `/api/v1/requirements/${props.id}/artifacts/${focused.value.key}/confirm`,
       { method: 'POST', body: JSON.stringify(payload) },
     )
-    board.value = result.board
+    applyBoard(result.board, { jumpToCurrent: true })
     notices.value = result.notices || []
-    focusedKey.value = result.board.currentArtifactKey
-    const current = result.board.artifacts.find((item) => item.key === result.board.currentArtifactKey)
-    editBody.value = current?.body || ''
-    ElMessage.success(notices.value[0] || confirmLabel(result.board.currentArtifactKey))
-    if (result.board.currentArtifactKey === 'RELEASE' || result.board.status === '已完成') {
-      await loadReleasePlan()
+    if (result.board.generation?.status === 'PENDING' || result.board.generation?.status === 'RUNNING') {
+      error.value = ''
+      ElMessage.success(notices.value[0] || '已确认，正在后台处理下一环节')
+    } else {
+      ElMessage.success(notices.value[0] || confirmLabel(result.board.currentArtifactKey))
     }
   } catch (err) {
     error.value = err instanceof Error ? err.message : '确认失败'
@@ -609,12 +687,25 @@ function onWorkbenchUpdated(payload: { board: ArtifactBoard; notices?: string[] 
 watch(
   () => props.id,
   () => {
+    stopPolling()
     void reload()
+  },
+)
+
+watch(
+  isGenerating,
+  (generating) => {
+    if (generating) startPolling()
+    else stopPolling()
   },
 )
 
 onMounted(() => {
   void reload()
+})
+
+onUnmounted(() => {
+  stopPolling()
 })
 </script>
 

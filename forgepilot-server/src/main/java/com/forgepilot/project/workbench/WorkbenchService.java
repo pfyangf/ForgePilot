@@ -5,9 +5,11 @@ import com.forgepilot.execution.domain.AgentSession;
 import com.forgepilot.execution.domain.CodingTask;
 import com.forgepilot.execution.persistence.AgentSessionMapper;
 import com.forgepilot.execution.persistence.CodingTaskMapper;
+import com.forgepilot.project.domain.ArtifactGenerationJob;
 import com.forgepilot.project.domain.Project;
 import com.forgepilot.project.domain.Requirement;
 import com.forgepilot.project.lifecycle.RequirementStatusMachine;
+import com.forgepilot.project.persistence.ArtifactGenerationJobMapper;
 import com.forgepilot.project.persistence.ProjectMapper;
 import com.forgepilot.project.persistence.ProjectMemberMapper;
 import com.forgepilot.project.persistence.RequirementMapper;
@@ -33,6 +35,7 @@ public class WorkbenchService {
     private final CodingTaskMapper codingTaskMapper;
     private final AgentSessionMapper agentSessionMapper;
     private final PmoProposalService pmoProposalService;
+    private final ArtifactGenerationJobMapper artifactGenerationJobMapper;
 
     public WorkbenchService(
             ProjectMapper projectMapper,
@@ -40,13 +43,15 @@ public class WorkbenchService {
             RequirementMapper requirementMapper,
             CodingTaskMapper codingTaskMapper,
             AgentSessionMapper agentSessionMapper,
-            PmoProposalService pmoProposalService) {
+            PmoProposalService pmoProposalService,
+            ArtifactGenerationJobMapper artifactGenerationJobMapper) {
         this.projectMapper = projectMapper;
         this.projectMemberMapper = projectMemberMapper;
         this.requirementMapper = requirementMapper;
         this.codingTaskMapper = codingTaskMapper;
         this.agentSessionMapper = agentSessionMapper;
         this.pmoProposalService = pmoProposalService;
+        this.artifactGenerationJobMapper = artifactGenerationJobMapper;
     }
 
     public WorkbenchSnapshot load(AuthUser user, WorkbenchScope scope) {
@@ -122,6 +127,7 @@ public class WorkbenchService {
 
         List<WorkbenchRequirementItem> visibleRequirements = new ArrayList<>();
         Map<String, int[]> progress = progressByRequirement(tasks);
+        Map<String, ArtifactGenerationJob> jobs = latestJobs(requirements);
         for (Requirement requirement : requirements) {
             Project project = projectById.get(requirement.getProjectId());
             if (project == null
@@ -144,6 +150,7 @@ public class WorkbenchService {
                 continue;
             }
             int[] counts = progress.getOrDefault(requirement.getId(), new int[] {0, 0});
+            ArtifactGenerationJob job = visibleJob(jobs.get(requirement.getId()));
             visibleRequirements.add(new WorkbenchRequirementItem(
                     requirement.getId(),
                     requirement.getCode(),
@@ -157,7 +164,10 @@ public class WorkbenchService {
                     requirement.getDescription() == null ? "" : requirement.getDescription(),
                     !"待分析".equals(requirement.getStatus()) && !"设计中".equals(requirement.getStatus()),
                     counts[0],
-                    counts[1]));
+                    counts[1],
+                    job == null ? null : job.getStatus(),
+                    job == null ? null : job.getToArtifactKey(),
+                    job == null ? null : job.getErrorMessage()));
         }
 
         List<WorkbenchProposalItem> proposals = pmoProposalService.listOpenTaskDrafts(
@@ -206,7 +216,37 @@ public class WorkbenchService {
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "任务不存在或无权查看"));
     }
 
+    private Map<String, ArtifactGenerationJob> latestJobs(List<Requirement> requirements) {
+        Map<String, ArtifactGenerationJob> latest = new HashMap<>();
+        if (artifactGenerationJobMapper == null || requirements == null || requirements.isEmpty()) {
+            return latest;
+        }
+        List<String> ids = requirements.stream().map(Requirement::getId).toList();
+        List<ArtifactGenerationJob> rows = artifactGenerationJobMapper.selectList(
+                new LambdaQueryWrapper<ArtifactGenerationJob>()
+                        .in(ArtifactGenerationJob::getRequirementId, ids)
+                        .orderByDesc(ArtifactGenerationJob::getCreatedAt));
+        if (rows == null) {
+            return latest;
+        }
+        for (ArtifactGenerationJob job : rows) {
+            latest.putIfAbsent(job.getRequirementId(), job);
+        }
+        return latest;
+    }
+
+    private static ArtifactGenerationJob visibleJob(ArtifactGenerationJob job) {
+        if (job == null) {
+            return null;
+        }
+        if (job.active() || job.failed()) {
+            return job;
+        }
+        return null;
+    }
+
     private Map<String, String> latestSessionStatuses(List<CodingTask> tasks) {
+
         Map<String, String> result = new HashMap<>();
         if (tasks.isEmpty()) {
             return result;

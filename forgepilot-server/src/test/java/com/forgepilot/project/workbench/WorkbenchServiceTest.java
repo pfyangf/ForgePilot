@@ -13,6 +13,7 @@ import com.forgepilot.execution.persistence.AgentSessionMapper;
 import com.forgepilot.execution.persistence.CodingTaskMapper;
 import com.forgepilot.project.domain.Project;
 import com.forgepilot.project.domain.Requirement;
+import com.forgepilot.project.persistence.ArtifactGenerationJobMapper;
 import com.forgepilot.project.persistence.ProjectMapper;
 import com.forgepilot.project.persistence.ProjectMemberMapper;
 import com.forgepilot.project.persistence.RequirementMapper;
@@ -37,6 +38,7 @@ class WorkbenchServiceTest {
     private final CodingTaskMapper codingTaskMapper = mock(CodingTaskMapper.class);
     private final AgentSessionMapper agentSessionMapper = mock(AgentSessionMapper.class);
     private final PmoProposalService pmoProposalService = mock(PmoProposalService.class);
+    private final ArtifactGenerationJobMapper artifactGenerationJobMapper = mock(ArtifactGenerationJobMapper.class);
     private WorkbenchService service;
 
     @BeforeEach
@@ -47,7 +49,9 @@ class WorkbenchServiceTest {
                 requirementMapper,
                 codingTaskMapper,
                 agentSessionMapper,
-                pmoProposalService);
+                pmoProposalService,
+                artifactGenerationJobMapper);
+        when(artifactGenerationJobMapper.selectList(any())).thenReturn(List.of());
         when(pmoProposalService.listOpenTaskDrafts(any(), any(), any(), any())).thenReturn(List.of());
         when(projectMemberMapper.findProjectIdsByUserId(USER_A)).thenReturn(List.of(PROJECT_A));
         when(projectMapper.selectList(any(LambdaQueryWrapper.class))).thenReturn(List.of(project(PROJECT_A, TENANT_A, "支付")));

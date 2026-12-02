@@ -20,6 +20,7 @@ import com.forgepilot.execution.service.TaskSessionService.SessionActionResult;
 import com.forgepilot.execution.web.CreateTaskRequest;
 import com.forgepilot.execution.web.TaskActionRequest;
 import com.forgepilot.project.artifact.SceneConfigService.SceneView;
+import com.forgepilot.project.domain.ArtifactGenerationJob;
 import com.forgepilot.project.domain.Project;
 import com.forgepilot.project.domain.Requirement;
 import com.forgepilot.project.lifecycle.RequirementLifecycleService;
@@ -28,6 +29,7 @@ import com.forgepilot.project.lifecycle.RequirementLifecycleService.LifecycleBun
 import com.forgepilot.project.asset.AssetLibraryService;
 import com.forgepilot.project.domain.RequirementArtifact;
 import com.forgepilot.project.persistence.AnalysisDraftMapper;
+import com.forgepilot.project.persistence.ArtifactGenerationJobMapper;
 import com.forgepilot.project.persistence.DefectMapper;
 import com.forgepilot.project.persistence.RequirementArtifactMapper;
 import com.forgepilot.project.persistence.RequirementArtifactMessageMapper;
@@ -41,6 +43,7 @@ import com.forgepilot.project.web.ConfirmArtifactRequest;
 import com.forgepilot.project.web.ReviewDecisionRequest;
 import com.forgepilot.project.web.SaveDocumentRequest;
 import com.forgepilot.system.activity.ActivityLogRecorder;
+import com.forgepilot.system.auth.AuthService;
 import com.forgepilot.system.auth.AuthUser;
 import com.forgepilot.system.service.AiDraftService;
 import com.forgepilot.system.service.AiDraftService.DraftView;
@@ -53,6 +56,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 import org.mockito.stubbing.Answer;
+import org.springframework.core.task.TaskExecutor;
 import org.springframework.http.HttpStatus;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.SimpleTransactionStatus;
@@ -81,8 +85,12 @@ class ArtifactFlowServiceTest {
     private final RequirementArtifactMapper requirementArtifactMapper = mock(RequirementArtifactMapper.class);
     private final RequirementArtifactMessageMapper requirementArtifactMessageMapper = mock(RequirementArtifactMessageMapper.class);
     private final AssetLibraryService assetLibraryService = mock(AssetLibraryService.class);
+    private final ArtifactGenerationJobMapper artifactGenerationJobMapper = mock(ArtifactGenerationJobMapper.class);
+    private final AuthService authService = mock(AuthService.class);
+    private final TaskExecutor artifactGenerationExecutor = mock(TaskExecutor.class);
     private final PlatformTransactionManager tx = mock(PlatformTransactionManager.class);
     private final List<RequirementArtifact> artifacts = new ArrayList<>();
+    private final List<ArtifactGenerationJob> jobs = new ArrayList<>();
 
     private ArtifactFlowService service;
     private Requirement requirement;
@@ -111,6 +119,9 @@ class ArtifactFlowServiceTest {
                 requirementArtifactMapper,
                 requirementArtifactMessageMapper,
                 assetLibraryService,
+                artifactGenerationJobMapper,
+                authService,
+                artifactGenerationExecutor,
                 tx);
         user = new AuthUser("u1", "demo_admin", "管理员", "t1", List.of("TENANT_ADMIN"), List.of());
         requirement = requirement("待分析", "FEATURE");
@@ -176,10 +187,21 @@ class ArtifactFlowServiceTest {
         when(requirementArtifactMapper.updateById(any(RequirementArtifact.class))).thenReturn(1);
         when(requirementArtifactMessageMapper.selectList(any())).thenReturn(List.of());
         when(requirementArtifactMessageMapper.insert(any(com.forgepilot.project.domain.RequirementArtifactMessage.class))).thenReturn(1);
+        when(authService.requireUser("u1")).thenReturn(user);
+        when(artifactGenerationJobMapper.selectList(any())).thenAnswer(inv -> List.copyOf(jobs));
+        when(artifactGenerationJobMapper.selectById(any())).thenAnswer(inv -> jobs.stream()
+                .filter(item -> inv.getArgument(0).equals(item.getId()))
+                .findFirst()
+                .orElse(null));
+        when(artifactGenerationJobMapper.insert(any(ArtifactGenerationJob.class))).thenAnswer(inv -> {
+            jobs.add(inv.getArgument(0));
+            return 1;
+        });
+        when(artifactGenerationJobMapper.updateById(any(ArtifactGenerationJob.class))).thenReturn(1);
     }
 
     @Test
-    void confirmRequirementApprovesReviewAndPreparesPrototype() {
+    void confirmRequirementReturnsBeforeGeneratingAndThenAdvancesOnSuccess() {
         when(requirementService.confirmAnalysis(eq(user), eq(REQ), any(ConfirmAnalysisRequest.class)))
                 .thenAnswer(advance("待需求评审"));
         when(lifecycleService.reviewRequirement(eq(user), eq(REQ), any(ReviewDecisionRequest.class)))
@@ -194,17 +216,37 @@ class ArtifactFlowServiceTest {
         var result = service.confirm(user, REQ, "REQUIREMENT", new ConfirmArtifactRequest("需求说明", "需求正文", null, List.of("实现页面"), null, null, null));
 
         verify(requirementService).confirmAnalysis(eq(user), eq(REQ), any(ConfirmAnalysisRequest.class));
-        verify(lifecycleService).reviewRequirement(eq(user), eq(REQ), any(ReviewDecisionRequest.class));
+        verify(lifecycleService, never()).reviewRequirement(any(), any(), any());
+        verify(aiDraftService, never()).generate(any(), any());
         verify(lifecycleService, never()).saveDesignDocument(any(), any(), any());
         verify(taskService, never()).create(any(), any(), any());
-        assertThat(result.notices()).anyMatch(item -> item.contains("原型图"));
-        assertThat(result.board().currentArtifactKey()).isEqualTo("PROTOTYPE");
+        assertThat(result.notices()).anyMatch(item -> item.contains("后台生成") && item.contains("原型图"));
+        assertThat(result.board().currentArtifactKey()).isEqualTo("REQUIREMENT");
+        assertThat(result.board().generation()).isNotNull();
+        assertThat(result.board().generation().status()).isEqualTo("PENDING");
+        assertThat(result.board().generation().toArtifactKey()).isEqualTo("PROTOTYPE");
+        assertThat(artifacts).isEmpty();
+        assertThat(jobs).hasSize(1);
+
+        assertThatThrownBy(() -> service.confirm(
+                        user, REQ, "REQUIREMENT", new ConfirmArtifactRequest("需求说明", "需求正文", null, null, null, null, null)))
+                .isInstanceOf(ResponseStatusException.class)
+                .hasMessageContaining("正在生成");
+
+        service.processJob(jobs.get(0).getId());
+
+        verify(lifecycleService).reviewRequirement(eq(user), eq(REQ), any(ReviewDecisionRequest.class));
+        verify(aiDraftService).generate(eq(user), any(GenerateDraftRequest.class));
+        var board = service.board(user, REQ);
+        assertThat(board.currentArtifactKey()).isEqualTo("PROTOTYPE");
+        assertThat(board.generation()).isNull();
         assertThat(artifacts).isNotEmpty();
         assertThat(artifacts.get(0).getBody()).contains("<!DOCTYPE html>");
+        assertThat(jobs.get(0).getStatus()).isEqualTo("SUCCEEDED");
     }
 
     @Test
-    void confirmRequirementFallsBackToStructuredPrototypeWithHonestError() {
+    void confirmRequirementStaysOnSpecWhenGenerationFailsAndRetrySucceeds() {
         when(requirementService.confirmAnalysis(eq(user), eq(REQ), any(ConfirmAnalysisRequest.class)))
                 .thenAnswer(advance("待需求评审"));
         when(lifecycleService.reviewRequirement(eq(user), eq(REQ), any(ReviewDecisionRequest.class)))
@@ -219,19 +261,42 @@ class ArtifactFlowServiceTest {
                 "REQUIREMENT",
                 new ConfirmArtifactRequest("需求说明", requirement.getDescription(), null, List.of("实现页面"), null, null, null));
 
+        assertThat(result.board().currentArtifactKey()).isEqualTo("REQUIREMENT");
+        service.processJob(jobs.get(0).getId());
+
+        verify(lifecycleService, never()).reviewRequirement(any(), any(), any());
         verify(lifecycleService, never()).saveDesignDocument(any(), any(), any());
         verify(taskService, never()).create(any(), any(), any());
-        String body = artifacts.get(0).getBody();
-        assertThat(body)
-                .contains("本地整理的可点击草稿")
-                .contains("HTTP 401")
-                .contains("#F5F5F7")
-                .contains("#007AFF")
-                .contains("增加一个输入框输入一个数字")
-                .doesNotContain("web 不直接访问支付库");
-        assertThat(result.notices()).anyMatch(item -> item.contains("HTTP 401") && item.contains("本地"));
-        assertThat(result.board().currentArtifactKey()).isEqualTo("PROTOTYPE");
-        assertThat(result.board().current().workbench().fallback()).isTrue();
+        assertThat(artifacts).isEmpty();
+        var failed = service.board(user, REQ);
+        assertThat(failed.currentArtifactKey()).isEqualTo("REQUIREMENT");
+        assertThat(requirement.getStatus()).isEqualTo("待需求评审");
+        assertThat(failed.generation()).isNotNull();
+        assertThat(failed.generation().status()).isEqualTo("FAILED");
+        assertThat(failed.generation().error()).contains("HTTP 401");
+        assertThat(failed.generation().error()).doesNotContain("Bearer ");
+        assertThat(failed.current().confirmable()).isTrue();
+        assertThat(failed.current().confirmLabel()).contains("重试生成原型图");
+        assertThat(jobs.get(0).getStatus()).isEqualTo("FAILED");
+
+        when(aiDraftService.generate(eq(user), any(GenerateDraftRequest.class)))
+                .thenReturn(new DraftView(
+                        "PROTOTYPE_HTML",
+                        "<!DOCTYPE html><html><body><h1>乘法表</h1></body></html>",
+                        "prov-1",
+                        "model-1"));
+        var retried = service.confirm(
+                user,
+                REQ,
+                "REQUIREMENT",
+                new ConfirmArtifactRequest("需求说明", requirement.getDescription(), null, List.of("实现页面"), null, null, null));
+        assertThat(retried.board().currentArtifactKey()).isEqualTo("REQUIREMENT");
+        assertThat(retried.board().generation().status()).isEqualTo("PENDING");
+        service.processJob(jobs.get(1).getId());
+        var recovered = service.board(user, REQ);
+        assertThat(recovered.currentArtifactKey()).isEqualTo("PROTOTYPE");
+        assertThat(recovered.generation()).isNull();
+        assertThat(artifacts.get(0).getBody()).contains("<!DOCTYPE html>");
     }
 
     @Test
@@ -284,7 +349,7 @@ class ArtifactFlowServiceTest {
     }
 
     @Test
-    void confirmDesignCreatesTaskAndStartsCoding() {
+    void confirmDesignReturnsBeforeStartingCodingThenStartsInBackground() {
         requirement.setStatus("设计中");
         when(lifecycleService.bundle(REQ)).thenReturn(bundleWithDesign("设计正文"));
         when(lifecycleService.saveDesignDocument(eq(user), eq(REQ), any(SaveDocumentRequest.class)))
@@ -299,15 +364,51 @@ class ArtifactFlowServiceTest {
 
         var result = service.confirm(user, REQ, "DESIGN", new ConfirmArtifactRequest("设计文档", "设计正文", "确认", null, null, null, null));
 
+        verify(lifecycleService, never()).submitDesignReview(any(), any());
+        verify(lifecycleService, never()).reviewDesignDocument(any(), any(), any());
+        verify(taskService, never()).create(any(), any(), any());
+        verify(taskSessionService, never()).start(any(), any(), any());
+        assertThat(result.startedTaskId()).isNull();
+        assertThat(result.board().currentArtifactKey()).isEqualTo("DESIGN");
+        assertThat(result.board().generation().status()).isEqualTo("PENDING");
+        assertThat(result.notices()).anyMatch(item -> item.contains("后台") && item.contains("编码"));
+
+        service.processJob(jobs.get(0).getId());
+
         verify(lifecycleService).reviewDesignDocument(eq(user), eq(REQ), any(ReviewDecisionRequest.class));
         verify(taskService).create(eq(user), eq(REQ), any(CreateTaskRequest.class));
         verify(taskSessionService).start(eq(user), eq("t1"), any(TaskActionRequest.class));
-        assertThat(result.startedTaskId()).isEqualTo("t1");
-        assertThat(result.notices()).anyMatch(item -> item.contains("启动编码") || item.contains("开始编码") || item.contains("已按项目绑定"));
+        assertThat(jobs.get(0).getStatus()).isEqualTo("SUCCEEDED");
     }
 
     @Test
-    void confirmPrototypeGeneratesVisualDesignAndDoesNotStartCoding() {
+    void confirmDesignStartFailureStaysOnDesignAndKeepsRequirementOutOfCoding() {
+        requirement.setStatus("设计中");
+        when(lifecycleService.bundle(REQ)).thenReturn(bundleWithDesign("设计正文"));
+        when(lifecycleService.saveDesignDocument(eq(user), eq(REQ), any(SaveDocumentRequest.class)))
+                .thenReturn(document("设计正文"));
+        when(lifecycleService.submitDesignReview(eq(user), eq(REQ))).thenAnswer(advance("待设计评审"));
+        when(lifecycleService.reviewDesignDocument(eq(user), eq(REQ), any(ReviewDecisionRequest.class)))
+                .thenAnswer(advance("待开发"));
+        TaskView created = taskView("TASK-1", "PENDING");
+        when(taskService.create(eq(user), eq(REQ), any(CreateTaskRequest.class))).thenReturn(created);
+        when(taskSessionService.start(eq(user), eq("t1"), any(TaskActionRequest.class)))
+                .thenThrow(new ResponseStatusException(HttpStatus.BAD_GATEWAY, "执行面暂时不可用"));
+
+        service.confirm(user, REQ, "DESIGN", new ConfirmArtifactRequest("设计文档", "设计正文", "确认", null, null, null, null));
+        service.processJob(jobs.get(0).getId());
+
+        verify(taskService).cancel(eq(user), eq("t1"), any(TaskActionRequest.class));
+        assertThat(requirement.getStatus()).isEqualTo("设计中");
+        var board = service.board(user, REQ);
+        assertThat(board.currentArtifactKey()).isEqualTo("DESIGN");
+        assertThat(board.generation().status()).isEqualTo("FAILED");
+        assertThat(board.generation().error()).contains("执行面暂时不可用");
+        assertThat(board.current().confirmLabel()).contains("重试启动编码");
+    }
+
+    @Test
+    void confirmPrototypeQueuesVisualDesignAndDoesNotStartCoding() {
         requirement.setStatus("设计中");
         RequirementArtifact proto = new RequirementArtifact();
         proto.setId("a1");
@@ -330,9 +431,17 @@ class ArtifactFlowServiceTest {
 
         verify(taskService, never()).create(any(), any(), any());
         verify(lifecycleService, never()).saveDesignDocument(any(), any(), any());
+        verify(aiDraftService, never()).generate(any(), any());
         assertThat(result.startedTaskId()).isNull();
         assertThat(result.notices()).anyMatch(item -> item.contains("设计稿") && item.contains("不会开始编码"));
-        assertThat(result.board().currentArtifactKey()).isEqualTo("VISUAL_DESIGN");
+        assertThat(result.board().currentArtifactKey()).isEqualTo("PROTOTYPE");
+        assertThat(result.board().generation().status()).isEqualTo("PENDING");
+        assertThat(artifacts.stream().anyMatch(item -> "VISUAL_DESIGN".equals(item.getArtifactKey()))).isFalse();
+
+        service.processJob(jobs.get(0).getId());
+
+        verify(taskService, never()).create(any(), any(), any());
+        assertThat(service.board(user, REQ).currentArtifactKey()).isEqualTo("VISUAL_DESIGN");
         assertThat(artifacts.stream().anyMatch(item -> "VISUAL_DESIGN".equals(item.getArtifactKey()))).isTrue();
     }
 

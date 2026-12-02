@@ -91,6 +91,11 @@ public final class UpstreamCallErrors {
         return last;
     }
 
+    public static String userFacing(String message) {
+        String text = sanitize(message);
+        return text == null || text.isBlank() ? "生成失败，请重试" : text;
+    }
+
     static String sanitize(String message) {
         if (message == null) {
             return "";

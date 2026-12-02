@@ -193,4 +193,19 @@ class CoreSchemaMigrationTest {
         assertThat(sql).doesNotContain("web 不直接访问支付库");
         assertThat(sql).doesNotContain("给人看的长文");
     }
+
+    @Test
+    void artifactGenerationJobMigrationAddsDurableAsyncJobs() throws IOException {
+        String sql = new String(
+                new ClassPathResource("db/migration/V18__artifact_generation_job.sql").getContentAsByteArray(),
+                StandardCharsets.UTF_8);
+        assertThat(sql).contains("create table if not exists artifact_generation_job");
+        assertThat(sql).contains("from_artifact_key");
+        assertThat(sql).contains("to_artifact_key");
+        assertThat(sql).contains("'GENERATE_NEXT', 'START_CODING'");
+        assertThat(sql).contains("'PENDING', 'RUNNING', 'SUCCEEDED', 'FAILED'");
+        assertThat(sql).contains("uk_artifact_generation_job_active");
+        assertThat(sql).contains("error_message");
+        assertThat(sql).doesNotContain("47.92.224.165");
+    }
 }

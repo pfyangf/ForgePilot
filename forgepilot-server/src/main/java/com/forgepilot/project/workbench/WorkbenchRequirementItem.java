@@ -13,5 +13,8 @@ public record WorkbenchRequirementItem(
         String draft,
         boolean confirmed,
         int taskDone,
-        int taskTotal) {
+        int taskTotal,
+        String generationStatus,
+        String generationTargetKey,
+        String generationError) {
 }

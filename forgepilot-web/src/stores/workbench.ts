@@ -29,6 +29,9 @@ interface ApiRequirement {
   confirmed: boolean
   taskDone: number
   taskTotal: number
+  generationStatus?: string | null
+  generationTargetKey?: string | null
+  generationError?: string | null
 }
 
 interface ApiTask {
@@ -155,6 +158,9 @@ function toRequirement(item: ApiRequirement): WorkRequirement {
     confirmed: item.confirmed,
     taskDone: item.taskDone,
     taskTotal: item.taskTotal,
+    generationStatus: item.generationStatus,
+    generationTargetKey: item.generationTargetKey,
+    generationError: item.generationError,
   }
 }
 
@@ -386,6 +392,18 @@ export const useWorkbenchStore = defineStore('workbench', () => {
       proposals.value = []
     } finally {
       loading.value = false
+    }
+  }
+
+  async function refreshSilent() {
+    try {
+      const snapshot = await apiFetch<WorkbenchSnapshot>(`/api/v1/workbench?scope=${scope.value}`)
+      requirements.value = snapshot.requirements.map(toRequirement)
+      tasks.value = snapshot.tasks.map(toTask)
+      counts.value = snapshot.counts
+      proposals.value = (snapshot.proposals || []).filter(isTaskDraft)
+    } catch {
+      // keep the last successful snapshot while polling
     }
   }
 
@@ -812,6 +830,7 @@ export const useWorkbenchStore = defineStore('workbench', () => {
     counts,
     currentUserId: computed(() => auth.user?.userId ?? ''),
     load,
+    refreshSilent,
     loadRequirementDetail,
     loadTaskDetail,
     requirementById,

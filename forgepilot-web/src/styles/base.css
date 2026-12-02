@@ -1133,6 +1133,18 @@ a {
   font-weight: 650;
 }
 
+.fp-flow-node.is-generating .fp-flow-node__orb {
+  background: color-mix(in srgb, var(--fp-color-accent) 16%, #fff);
+  color: var(--fp-color-accent);
+  box-shadow: 0 0 0 4px color-mix(in srgb, var(--fp-color-accent) 18%, transparent);
+}
+.fp-flow-node.is-generating .fp-flow-node__name { color: var(--fp-color-accent); font-weight: 600; }
+.fp-flow-node.is-gen-failed .fp-flow-node__orb {
+  background: color-mix(in srgb, var(--fp-color-danger, #ff3b30) 14%, #fff);
+  color: var(--fp-color-danger, #ff3b30);
+}
+.fp-flow-node.is-gen-failed .fp-flow-node__name { color: var(--fp-color-danger, #ff3b30); }
+
 .fp-flow-node.is-loop .fp-flow-node__orb {
   background: linear-gradient(180deg, #f7c45c, #e09b2b);
   border-color: transparent;
