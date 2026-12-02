@@ -69,7 +69,8 @@ public class AiDraftService {
         Context context = resolve(user, request);
         String prompt = buildPrompt(request.scene().trim().toUpperCase(Locale.ROOT), request.hint(), context);
         String text = modelProviderPort.complete(
-                new PlatformModelRequest(context.providerId, context.modelId, prompt));
+                new PlatformModelRequest(
+                        context.providerId, context.modelId, prompt, conversationKey(context)));
         if (text == null || text.isBlank()) {
             throw new ResponseStatusException(HttpStatus.BAD_GATEWAY, "模型没有返回可用文本");
         }
@@ -315,6 +316,21 @@ public class AiDraftService {
 
     private static String blankToDash(String value) {
         return value == null || value.isBlank() ? "-" : value;
+    }
+
+    private static String conversationKey(Context context) {
+        if (context.task != null && context.task.getId() != null && !context.task.getId().isBlank()) {
+            return "task:" + context.task.getId().strip();
+        }
+        if (context.requirement != null
+                && context.requirement.getId() != null
+                && !context.requirement.getId().isBlank()) {
+            return "requirement:" + context.requirement.getId().strip();
+        }
+        if (context.defect != null && context.defect.getId() != null && !context.defect.getId().isBlank()) {
+            return "defect:" + context.defect.getId().strip();
+        }
+        return "project:" + context.project.getId();
     }
 
     private static String clip(String value, int max) {

@@ -132,6 +132,7 @@ class AiDraftServiceTest {
         verify(modelProviderPort).complete(captor.capture());
         assertThat(captor.getValue().providerId()).isEqualTo("prov");
         assertThat(captor.getValue().modelId()).isEqualTo("gpt-5");
+        assertThat(captor.getValue().conversationKey()).isEqualTo("requirement:r1");
         assertThat(captor.getValue().prompt()).contains("REQ-PAY-1").contains("写出验收清单");
         assertThat(captor.getValue().prompt()).contains("须确认或编辑后再进入下一环节");
         assertThat(captor.getValue().prompt()).doesNotContain("平台要求写明动机");

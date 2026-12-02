@@ -37,10 +37,22 @@ public class HttpModelProvider implements ModelProviderPort {
             ModelProviderMapper modelProviderMapper,
             IntegrationSecretMapper integrationSecretMapper,
             ObjectMapper objectMapper) {
+        this(modelProviderMapper, integrationSecretMapper, objectMapper, defaultHttpClient());
+    }
+
+    HttpModelProvider(
+            ModelProviderMapper modelProviderMapper,
+            IntegrationSecretMapper integrationSecretMapper,
+            ObjectMapper objectMapper,
+            HttpClient httpClient) {
         this.modelProviderMapper = modelProviderMapper;
         this.integrationSecretMapper = integrationSecretMapper;
         this.objectMapper = objectMapper;
-        this.httpClient = HttpClient.newBuilder()
+        this.httpClient = httpClient;
+    }
+
+    private static HttpClient defaultHttpClient() {
+        return HttpClient.newBuilder()
                 .version(HttpClient.Version.HTTP_1_1)
                 .connectTimeout(Duration.ofSeconds(10))
                 .build();
@@ -92,7 +104,7 @@ public class HttpModelProvider implements ModelProviderPort {
         }
         UpstreamWireApi wire = UpstreamWireApi.parse(provider.getUpstreamWireApi());
         try {
-            return call(provider.getBaseUrl(), wire, modelId, request.prompt(), apiKey);
+            return call(provider, wire, modelId, request.prompt(), apiKey, request.conversationKey());
         } catch (ResponseStatusException ex) {
             throw ex;
         } catch (Exception ex) {
@@ -101,8 +113,15 @@ public class HttpModelProvider implements ModelProviderPort {
         }
     }
 
-    private String call(String baseUrl, UpstreamWireApi wire, String modelId, String prompt, String apiKey)
+    private String call(
+            ModelProvider provider,
+            UpstreamWireApi wire,
+            String modelId,
+            String prompt,
+            String apiKey,
+            String conversationKey)
             throws Exception {
+        String baseUrl = provider.getBaseUrl();
         String root = baseUrl == null ? "" : baseUrl.replaceAll("/+$", "");
         if (root.isBlank()) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "模型 Provider 未配置接口地址");
@@ -125,12 +144,14 @@ public class HttpModelProvider implements ModelProviderPort {
             chat.put("max_tokens", 8192);
             body = chat;
         }
-        HttpRequest httpRequest = HttpRequest.newBuilder(URI.create(path))
+        String scope = conversationScope(conversationKey, provider.getId(), modelId);
+        HttpRequest.Builder builder = HttpRequest.newBuilder(URI.create(path))
                 .header("Authorization", "Bearer " + apiKey)
                 .header("Content-Type", "application/json")
                 .timeout(Duration.ofSeconds(90))
-                .POST(HttpRequest.BodyPublishers.ofString(objectMapper.writeValueAsString(body)))
-                .build();
+                .POST(HttpRequest.BodyPublishers.ofString(objectMapper.writeValueAsString(body)));
+        UpstreamRequestHeaders.apply(builder, provider.getBaseUrl(), provider.getProviderType(), scope);
+        HttpRequest httpRequest = builder.build();
         HttpResponse<String> response = httpClient.send(httpRequest, HttpResponse.BodyHandlers.ofString());
         String payload = response.body() == null ? "" : response.body();
         if (response.statusCode() < 200 || response.statusCode() >= 300) {
@@ -248,6 +269,15 @@ public class HttpModelProvider implements ModelProviderPort {
             }
         }
         return "";
+    }
+
+    static String conversationScope(String conversationKey, String providerId, String modelId) {
+        if (conversationKey != null && !conversationKey.isBlank()) {
+            return conversationKey.strip();
+        }
+        String provider = providerId == null || providerId.isBlank() ? "unknown" : providerId.strip();
+        String model = modelId == null || modelId.isBlank() ? "unknown" : modelId.strip();
+        return "provider:" + provider + ":" + model;
     }
 
     public static String normalizeApiKey(String apiKey) {

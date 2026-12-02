@@ -1,7 +1,21 @@
 package com.forgepilot.system.adapter;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.forgepilot.system.domain.IntegrationSecret;
+import com.forgepilot.system.domain.ModelProvider;
+import com.forgepilot.system.persistence.IntegrationSecretMapper;
+import com.forgepilot.system.persistence.ModelProviderMapper;
+import com.forgepilot.system.port.ModelProviderPort.PlatformModelRequest;
+import com.sun.net.httpserver.HttpServer;
+import java.net.InetSocketAddress;
+import java.net.http.HttpClient;
+import java.nio.charset.StandardCharsets;
+import java.time.Duration;
+import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.Test;
 
 class HttpModelProviderTest {
@@ -33,5 +47,90 @@ class HttpModelProviderTest {
         assertThat(HttpModelProvider.normalizeApiKey("\uFEFFsk-orca-demo")).isEqualTo("sk-orca-demo");
         assertThat(HttpModelProvider.normalizeApiKey("   ")).isEqualTo("");
         assertThat(HttpModelProvider.normalizeApiKey(null)).isEqualTo("");
+    }
+
+    @Test
+    void completeSendsBrowserUserAgentAndStableOpenCodeSession() throws Exception {
+        CapturedHeaders captured = new CapturedHeaders();
+        HttpServer server = startServer("/inference/go/openai/v1/chat/completions", captured);
+        try {
+            String baseUrl = "http://127.0.0.1:" + server.getAddress().getPort() + "/inference/go/openai/v1";
+            HttpModelProvider provider = provider("opencode", baseUrl, "OPENCODE_GO", "chat_completions");
+            String first = provider.complete(
+                    new PlatformModelRequest("opencode", "deepseek-v4.1-flash", "ping", "requirement:req-1"));
+            String second = provider.complete(
+                    new PlatformModelRequest("opencode", "deepseek-v4.1-flash", "pong", "requirement:req-1"));
+            assertThat(first).isEqualTo("可用回复");
+            assertThat(second).isEqualTo("可用回复");
+            assertThat(captured.userAgent.get()).isEqualTo(UpstreamRequestHeaders.BROWSER_USER_AGENT);
+            assertThat(captured.session.get())
+                    .isEqualTo(UpstreamRequestHeaders.sessionId("requirement:req-1"))
+                    .startsWith("ses_");
+            assertThat(captured.calls.get()).isEqualTo(2);
+        } finally {
+            server.stop(0);
+        }
+    }
+
+    @Test
+    void completeDoesNotSendSessionHeaderForOrcaRouter() throws Exception {
+        CapturedHeaders captured = new CapturedHeaders();
+        HttpServer server = startServer("/v1/chat/completions", captured);
+        try {
+            String baseUrl = "http://127.0.0.1:" + server.getAddress().getPort() + "/v1";
+            HttpModelProvider provider = provider("orca", baseUrl, "ORCA_ROUTER", "chat_completions");
+            assertThat(provider.complete(new PlatformModelRequest("orca", "free-model", "ping", "requirement:req-1")))
+                    .isEqualTo("可用回复");
+            assertThat(captured.userAgent.get()).isEqualTo(UpstreamRequestHeaders.BROWSER_USER_AGENT);
+            assertThat(captured.session.get()).isNull();
+        } finally {
+            server.stop(0);
+        }
+    }
+
+    private static HttpModelProvider provider(String id, String baseUrl, String type, String wire) {
+        ModelProviderMapper modelProviderMapper = mock(ModelProviderMapper.class);
+        IntegrationSecretMapper secretMapper = mock(IntegrationSecretMapper.class);
+        ModelProvider modelProvider = new ModelProvider();
+        modelProvider.setId(id);
+        modelProvider.setName(type);
+        modelProvider.setProviderType(type);
+        modelProvider.setBaseUrl(baseUrl);
+        modelProvider.setUpstreamWireApi(wire);
+        modelProvider.setEnabled(true);
+        modelProvider.setSecretId("secret-" + id);
+        when(modelProviderMapper.selectById(id)).thenReturn(modelProvider);
+        IntegrationSecret secret = new IntegrationSecret();
+        secret.setId("secret-" + id);
+        secret.setCiphertext("sk-test-key".getBytes(StandardCharsets.UTF_8));
+        when(secretMapper.selectById("secret-" + id)).thenReturn(secret);
+        HttpClient client = HttpClient.newBuilder()
+                .version(HttpClient.Version.HTTP_1_1)
+                .connectTimeout(Duration.ofSeconds(5))
+                .build();
+        return new HttpModelProvider(modelProviderMapper, secretMapper, new ObjectMapper(), client);
+    }
+
+    private static HttpServer startServer(String path, CapturedHeaders captured) throws Exception {
+        HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        server.createContext(path, exchange -> {
+            captured.calls.set(captured.calls.get() + 1);
+            captured.userAgent.set(exchange.getRequestHeaders().getFirst("User-Agent"));
+            captured.session.set(exchange.getRequestHeaders().getFirst("x-opencode-session"));
+            byte[] body = "{\"choices\":[{\"message\":{\"content\":\"可用回复\"}}]}"
+                    .getBytes(StandardCharsets.UTF_8);
+            exchange.getResponseHeaders().add("Content-Type", "application/json");
+            exchange.sendResponseHeaders(200, body.length);
+            exchange.getResponseBody().write(body);
+            exchange.close();
+        });
+        server.start();
+        return server;
+    }
+
+    private static final class CapturedHeaders {
+        private final AtomicReference<String> userAgent = new AtomicReference<>();
+        private final AtomicReference<String> session = new AtomicReference<>();
+        private final AtomicReference<Integer> calls = new AtomicReference<>(0);
     }
 }

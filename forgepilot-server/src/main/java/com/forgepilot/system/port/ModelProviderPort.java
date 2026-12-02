@@ -10,7 +10,10 @@ public interface ModelProviderPort {
 
     String complete(PlatformModelRequest request);
 
-    record PlatformModelRequest(String providerId, String modelId, String prompt) {
+    record PlatformModelRequest(String providerId, String modelId, String prompt, String conversationKey) {
+        public PlatformModelRequest(String providerId, String modelId, String prompt) {
+            this(providerId, modelId, prompt, null);
+        }
     }
 
     record ModelProviderView(

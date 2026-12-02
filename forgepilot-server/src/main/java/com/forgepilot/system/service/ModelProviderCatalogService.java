@@ -2,6 +2,7 @@ package com.forgepilot.system.service;
 
 import com.forgepilot.system.adapter.HttpModelProvider;
 import com.forgepilot.system.adapter.UpstreamCallErrors;
+import com.forgepilot.system.adapter.UpstreamRequestHeaders;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.forgepilot.execution.domain.AgentProfile;
@@ -53,8 +54,10 @@ public class ModelProviderCatalogService {
     private final RoleAccess roleAccess;
     private final ActivityLogRecorder activityLogRecorder;
     private final ObjectMapper objectMapper;
-    private final HttpClient httpClient =
-            HttpClient.newBuilder().connectTimeout(TEST_TIMEOUT).build();
+    private final HttpClient httpClient = HttpClient.newBuilder()
+            .version(HttpClient.Version.HTTP_1_1)
+            .connectTimeout(TEST_TIMEOUT)
+            .build();
 
     public ModelProviderCatalogService(
             ModelProviderMapper modelProviderMapper,
@@ -222,7 +225,7 @@ public class ModelProviderCatalogService {
         long started = System.nanoTime();
         TestResult result;
         try {
-            result = probe(provider.getBaseUrl(), wire, chosen, apiKey);
+            result = probe(provider, wire, chosen, apiKey);
         } catch (Exception ex) {
             long latencyMs = (System.nanoTime() - started) / 1_000_000L;
             result = new TestResult(false, 0, latencyMs, UpstreamCallErrors.probeFailed(provider.getBaseUrl(), ex), null);
@@ -250,9 +253,9 @@ public class ModelProviderCatalogService {
         return result;
     }
 
-    private TestResult probe(String baseUrl, UpstreamWireApi wire, String modelCode, String apiKey)
+    private TestResult probe(ModelProvider provider, UpstreamWireApi wire, String modelCode, String apiKey)
             throws Exception {
-        String root = trimTrailingSlash(baseUrl);
+        String root = trimTrailingSlash(provider.getBaseUrl());
         long started = System.nanoTime();
         HttpRequest.Builder builder;
         if (modelCode != null && !modelCode.isBlank()) {
@@ -271,9 +274,11 @@ public class ModelProviderCatalogService {
         } else {
             builder = get(root + "/models");
         }
-        HttpRequest request = builder.header("Authorization", "Bearer " + apiKey)
-                .timeout(TEST_TIMEOUT)
-                .build();
+        String scope = "probe:" + provider.getId() + ":"
+                + (modelCode == null || modelCode.isBlank() ? "models" : modelCode);
+        builder.header("Authorization", "Bearer " + apiKey).timeout(TEST_TIMEOUT);
+        UpstreamRequestHeaders.apply(builder, provider.getBaseUrl(), provider.getProviderType(), scope);
+        HttpRequest request = builder.build();
         HttpResponse<String> response = httpClient.send(request, HttpResponse.BodyHandlers.ofString());
         long latencyMs = (System.nanoTime() - started) / 1_000_000L;
         String body = response.body() == null ? "" : response.body();
@@ -488,6 +493,7 @@ public class ModelProviderCatalogService {
         }
         scrubbed = scrubbed.replaceAll("(?i)Bearer\\s+[A-Za-z0-9._\\-]+", "Bearer ***");
         scrubbed = scrubbed.replaceAll("(?i)sk-[A-Za-z0-9]{8,}", "sk-***");
+        scrubbed = scrubbed.replaceAll("(?i)oc_sk_[A-Za-z0-9._\\-]+", "oc_sk_***");
         return scrubbed;
     }
 
