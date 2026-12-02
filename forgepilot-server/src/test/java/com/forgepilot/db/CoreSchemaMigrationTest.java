@@ -130,6 +130,8 @@ class CoreSchemaMigrationTest {
                 StandardCharsets.UTF_8);
         assertThat(sql).contains("insert into guidance_item");
         assertThat(sql).contains("on conflict (id) do nothing");
+        assertThat(sql).contains("s.id::uuid");
+        assertThat(sql).contains("'73100000-0000-4000-8000-000000000001'::uuid");
         assertThat(sql).doesNotContain("delete from guidance_item");
         assertThat(sql).doesNotContain("73000000-0000-4000-8000-000000000001");
         assertThat(sql).doesNotContain("30000000-0000-4000-8000-000000000001");
