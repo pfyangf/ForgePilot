@@ -43,4 +43,36 @@ class UpstreamCallErrorsTest {
         assertThat(sanitized).doesNotContain("secret-token");
         assertThat(sanitized).contains("***");
     }
+
+    @Test
+    void userFacingSanitizesFreeTierRateLimitWithoutDumpingJsonOrTruncatingConsoleUrl() {
+        String raw = "模型接口返回 HTTP 429：{\"error\":{\"code\":\"free_rate_limited\",\"message\":\"Free model capacity is limited right now. Retry shortly, or add credits for higher, more stable limits: https://www.orcarouter.ai/console\"}}";
+        String message = UpstreamCallErrors.userFacing(raw);
+        assertThat(message)
+                .contains("当前免费模型额度已满")
+                .contains("请稍后重试")
+                .contains("https://www.orcarouter.ai/console")
+                .doesNotContain("free_rate_limited")
+                .doesNotContain("{\"error\"")
+                .contains("不会自动更换模型")
+                .contains("不会自动扣费");
+        assertThat(message).doesNotContain("/consol。");
+    }
+
+    @Test
+    void userFacingRepairsTruncatedOrcaRouterConsoleUrl() {
+        String truncated = "模型接口返回 HTTP 429：{\"error\":{\"code\":\"free_rate_limited\",\"message\":\"Free model capacity is limited right now. Retry shortly, or add credits for higher, more stable limits: https://www.orcarouter.ai/consol";
+        String message = UpstreamCallErrors.userFacing(truncated);
+        assertThat(message).contains("https://www.orcarouter.ai/console");
+        assertThat(message).doesNotEndWith("/consol");
+        assertThat(message).doesNotContain("/consol ");
+    }
+
+    @Test
+    void userFacingKeepsGeneric429HumanAndDoesNotInventBilling() {
+        String message = UpstreamCallErrors.userFacing("模型接口返回 HTTP 429：Too Many Requests");
+        assertThat(message).contains("请求过于频繁");
+        assertThat(message).doesNotContain("充值");
+        assertThat(message).doesNotContain("{");
+    }
 }

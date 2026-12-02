@@ -165,6 +165,7 @@ public class ArtifactFlowService {
 
     public ArtifactActionResult save(AuthUser user, String requirementId, String artifactKey, SaveArtifactRequest request) {
         Requirement requirement = requireOpen(user, requirementId);
+        rejectIfBusy(requirement.getId());
         String key = normalizeKey(user, requirement, artifactKey);
         if (request != null && notBlank(request.body())) {
             if (SceneCatalog.isSpecKey(key)) {
@@ -193,6 +194,7 @@ public class ArtifactFlowService {
     public ArtifactActionResult revise(
             AuthUser user, String requirementId, String artifactKey, ReviseArtifactRequest request) {
         Requirement requirement = requireOpen(user, requirementId);
+        rejectIfBusy(requirement.getId());
         String key = normalizeKey(user, requirement, artifactKey);
         String instruction = request == null ? "" : nullToEmpty(request.instruction()).trim();
         if (instruction.isBlank()) {
@@ -296,8 +298,50 @@ public class ArtifactFlowService {
         return new ArtifactActionResult(board(user, requirementId), null, null, notices);
     }
 
+    public ArtifactActionResult regenerate(AuthUser user, String requirementId, String artifactKey) {
+        Requirement requirement = requireOpen(user, requirementId);
+        String key = normalizeKey(user, requirement, artifactKey);
+        if (!SceneCatalog.PROTOTYPE.equals(key)) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "目前只支持根据需求说明重新生成原型图");
+        }
+        Project project = projectAccess.requireProjectMember(user, requirement.getProjectId());
+        List<String> keys = sceneConfigService.requireEnabled(project, requirement.getSceneKey()).artifactKeys();
+        String current = resolveCurrentKey(requirement, keys);
+        if (!SceneCatalog.PROTOTYPE.equals(current)) {
+            throw new ResponseStatusException(
+                    HttpStatus.BAD_REQUEST,
+                    "当前环节是「"
+                            + SceneCatalog.label(current)
+                            + "」，不能重新生成原型图，也不会把需求退回上一环节");
+        }
+        if (currentArtifact(requirement.getId(), SceneCatalog.PROTOTYPE) == null) {
+            throw new ResponseStatusException(
+                    HttpStatus.BAD_REQUEST, "还没有可重新生成的原型图。请先确认需求说明生成第一版，或使用「重试生成原型图」。");
+        }
+        rejectIfBusy(requirement.getId());
+        String specBody = currentBody(requirement, SceneCatalog.firstKey(requirement.getSceneKey()));
+        ArtifactGenerationJob job = insertJob(
+                user,
+                requirement,
+                SceneCatalog.PROTOTYPE,
+                SceneCatalog.PROTOTYPE,
+                ArtifactGenerationJob.REGENERATE,
+                specBody,
+                null,
+                null,
+                "ARTIFACT_REGENERATE_QUEUED",
+                "排队根据需求说明重新生成原型图");
+        scheduleProcess(job.getId());
+        return new ArtifactActionResult(
+                board(user, requirementId),
+                null,
+                null,
+                List.of("正在根据需求说明重新生成原型图。完成后会新增一版并切换过去；失败则保留当前画布和已有版本。不会进入下一环节，也不会开始编码。"));
+    }
+
     public ArtifactActionResult insertAsset(AuthUser user, String requirementId, InsertAssetRequest request) {
         Requirement requirement = requireOpen(user, requirementId);
+        rejectIfBusy(requirement.getId());
         if (request == null || !notBlank(request.assetId())) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "请选择要插入的素材");
         }
@@ -336,14 +380,7 @@ public class ArtifactFlowService {
             throw new ResponseStatusException(
                     HttpStatus.BAD_REQUEST, "当前待确认的是「" + SceneCatalog.label(current) + "」，还不能确认这一步");
         }
-        ArtifactGenerationJob active = activeJob(requirementId);
-        if (active != null) {
-            throw new ResponseStatusException(
-                    HttpStatus.CONFLICT,
-                    "正在生成「"
-                            + SceneCatalog.label(active.getToArtifactKey())
-                            + "」，请稍候，不要重复确认");
-        }
+        rejectIfBusy(requirementId);
         PendingStart pending = transactionTemplate.execute(status -> confirmInTransaction(user, requirementId, key, request));
         if (pending == null) {
             throw new ResponseStatusException(HttpStatus.INTERNAL_SERVER_ERROR, "确认没有返回结果");
@@ -1147,11 +1184,19 @@ public class ArtifactFlowService {
 
     private static String hintFor(String key, String status, ArtifactGenerationJob job) {
         if (job != null && job.active() && key.equals(job.getFromArtifactKey())) {
+            if (ArtifactGenerationJob.REGENERATE.equals(job.getJobType())) {
+                return "正在根据需求说明重新生成原型图。完成后会新增一版并切换过去；失败则保留当前画布和已有版本。不会进入下一环节。";
+            }
             return "正在生成「"
                     + SceneCatalog.label(job.getToArtifactKey())
                     + "」，完成后会进入该环节。你可以继续浏览工作台，不用在这里等待。";
         }
         if (job != null && job.failed() && key.equals(job.getFromArtifactKey())) {
+            if (ArtifactGenerationJob.REGENERATE.equals(job.getJobType())) {
+                return "根据需求说明重新生成原型图失败"
+                        + (notBlank(job.getErrorMessage()) ? "：" + job.getErrorMessage() : "")
+                        + "。已保留当前画布和已有版本。可再点「根据需求说明重新生成」，或改用对话微调、直接编辑。";
+            }
             return "生成「"
                     + SceneCatalog.label(job.getToArtifactKey())
                     + "」失败"
@@ -1396,8 +1441,33 @@ public class ArtifactFlowService {
             String sourceBody,
             ConfirmArtifactRequest request,
             String defectId) {
-        if (activeJob(requirement.getId()) != null) {
-            throw new ResponseStatusException(HttpStatus.CONFLICT, "正在生成下一环节，请稍候，不要重复确认");
+        return insertJob(
+                user,
+                requirement,
+                fromKey,
+                toKey,
+                jobType,
+                sourceBody,
+                request,
+                defectId,
+                "ARTIFACT_GENERATE_QUEUED",
+                "已确认「" + SceneCatalog.label(fromKey) + "」，排队生成「" + SceneCatalog.label(toKey) + "」");
+    }
+
+    private ArtifactGenerationJob insertJob(
+            AuthUser user,
+            Requirement requirement,
+            String fromKey,
+            String toKey,
+            String jobType,
+            String sourceBody,
+            ConfirmArtifactRequest request,
+            String defectId,
+            String action,
+            String summary) {
+        ArtifactGenerationJob active = activeJob(requirement.getId());
+        if (active != null) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, activeJobMessage(active));
         }
         ArtifactGenerationJob job = new ArtifactGenerationJob();
         job.setId(UUID.randomUUID().toString());
@@ -1413,12 +1483,25 @@ public class ArtifactFlowService {
         job.setRequestedBy(user.userId());
         job.setCreatedAt(Instant.now());
         artifactGenerationJobMapper.insert(job);
-        recordAction(
-                user,
-                requirement,
-                "ARTIFACT_GENERATE_QUEUED",
-                "已确认「" + SceneCatalog.label(fromKey) + "」，排队生成「" + SceneCatalog.label(toKey) + "」");
+        recordAction(user, requirement, action, summary);
         return job;
+    }
+
+    private void rejectIfBusy(String requirementId) {
+        ArtifactGenerationJob active = activeJob(requirementId);
+        if (active != null) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, activeJobMessage(active));
+        }
+    }
+
+    private static String activeJobMessage(ArtifactGenerationJob job) {
+        if (job != null && ArtifactGenerationJob.REGENERATE.equals(job.getJobType())) {
+            return "正在根据需求说明重新生成「"
+                    + SceneCatalog.label(job.getToArtifactKey())
+                    + "」，请稍候，不要重复提交";
+        }
+        String target = job == null ? "下一环节" : SceneCatalog.label(job.getToArtifactKey());
+        return "正在生成「" + target + "」，请稍候，不要重复确认";
     }
 
     private static String generateQueuedNotice(String fromKey, String toKey) {
@@ -1495,15 +1578,17 @@ public class ArtifactFlowService {
             AuthUser user = authService.requireUser(job.getRequestedBy());
             Requirement requirement = requireRequirement(job.getRequirementId());
             if (RequirementStatusMachine.isClosed(requirement.getStatus())) {
-                failJob(job, "需求已关闭，已停止生成下一环节。");
+                failJob(job, "需求已关闭，已停止本次生成。");
                 return true;
             }
             if (RequirementStatusMachine.isReleased(requirement.getStatus())) {
-                failJob(job, "需求已发布，已停止生成下一环节。");
+                failJob(job, "需求已发布，已停止本次生成。");
                 return true;
             }
             if (ArtifactGenerationJob.START_CODING.equals(job.getJobType())) {
                 runStartCoding(user, requirement, job);
+            } else if (ArtifactGenerationJob.REGENERATE.equals(job.getJobType())) {
+                runRegenerate(user, requirement, job);
             } else {
                 runGenerateNext(user, requirement, job);
             }
@@ -1589,6 +1674,66 @@ public class ArtifactFlowService {
                 requireRequirement(requirement.getId()),
                 "ARTIFACT_GENERATE_DONE",
                 "已生成「" + SceneCatalog.label(toKey) + "」并进入该环节");
+    }
+
+    private void runRegenerate(AuthUser user, Requirement requirement, ArtifactGenerationJob job) {
+        if (!SceneCatalog.PROTOTYPE.equals(job.getToArtifactKey())) {
+            failJob(job, "目前只支持根据需求说明重新生成原型图");
+            return;
+        }
+        int previousCount = artifacts(requirement.getId(), SceneCatalog.PROTOTYPE).size();
+        String specBody = notBlank(job.getSourceBody())
+                ? job.getSourceBody()
+                : currentBody(requirement, SceneCatalog.firstKey(requirement.getSceneKey()));
+        GeneratedText generated = generateForKey(
+                user,
+                requirement,
+                SceneCatalog.PROTOTYPE,
+                regeneratePrototypeHint(requirement, specBody),
+                null);
+        if (!generated.ok()) {
+            String reason = notBlank(generated.error()) ? generated.error() : "模型未能生成可用的原型图";
+            appendMessage(
+                    user,
+                    requirement,
+                    SceneCatalog.PROTOTYPE,
+                    "system",
+                    "未能根据需求说明重新生成：" + reason + "。已保留当前画布和已有版本，可稍后重试，或改用直接编辑。",
+                    currentVersionNo(requirement.getId(), SceneCatalog.PROTOTYPE));
+            failJob(job, reason);
+            return;
+        }
+        persistVersion(user, requirement, SceneCatalog.PROTOTYPE, generated.text(), "text/html", "MODEL", null);
+        Integer versionNo = currentVersionNo(requirement.getId(), SceneCatalog.PROTOTYPE);
+        appendMessage(
+                user,
+                requirement,
+                SceneCatalog.PROTOTYPE,
+                "system",
+                "已根据需求说明重新生成第"
+                        + (versionNo == null ? "新" : String.valueOf(versionNo))
+                        + "版原型。上一版仍可在版本切换中查看。",
+                versionNo);
+        if (artifacts(requirement.getId(), SceneCatalog.PROTOTYPE).size() <= previousCount) {
+            failJob(job, "重新生成没有写出新的原型版本，已保留原稿。");
+            return;
+        }
+        succeedJob(job);
+        recordAction(
+                user,
+                requireRequirement(requirement.getId()),
+                "ARTIFACT_REGENERATE_DONE",
+                "已根据需求说明重新生成原型图第" + (versionNo == null ? "新" : String.valueOf(versionNo)) + "版");
+    }
+
+    private static String regeneratePrototypeHint(Requirement requirement, String specBody) {
+        String source = notBlank(specBody) ? specBody.trim() : nullToEmpty(requirement.getDescription()).trim();
+        if (!notBlank(source)) {
+            source = "（需求说明暂缺，请按标题「" + requirement.getTitle() + "」生成可点击的界面原型。）";
+        }
+        return defaultGenerateHint(SceneCatalog.PROTOTYPE)
+                + "\n请按已确认的需求说明重新生成完整界面，不要沿用当前画布上的旧稿做增量修改。\n已确认的需求说明：\n"
+                + source;
     }
 
     private void advanceAfterSpecIfNeeded(AuthUser user, Requirement requirement, ArtifactGenerationJob job) {
@@ -1773,6 +1918,9 @@ public class ArtifactFlowService {
         if (job == null || !notBlank(job.getToArtifactKey())) {
             return false;
         }
+        if (ArtifactGenerationJob.REGENERATE.equals(job.getJobType())) {
+            return false;
+        }
         String toKey = job.getToArtifactKey();
         if (ArtifactGenerationJob.START_CODING.equals(job.getJobType())
                 || SceneCatalog.isCodingKey(toKey)) {
@@ -1799,9 +1947,19 @@ public class ArtifactFlowService {
         String target = SceneCatalog.label(job.getToArtifactKey());
         String message;
         if (job.active()) {
-            message = ArtifactGenerationJob.START_CODING.equals(job.getJobType())
-                    ? "正在后台启动编码，完成后才会进入编码环节。"
-                    : "正在后台生成「" + target + "」，完成后会进入该环节。";
+            if (ArtifactGenerationJob.REGENERATE.equals(job.getJobType())) {
+                message = "正在根据需求说明重新生成「" + target + "」。完成后会新增一版并切换过去，不会进入下一环节。";
+            } else if (ArtifactGenerationJob.START_CODING.equals(job.getJobType())) {
+                message = "正在后台启动编码，完成后才会进入编码环节。";
+            } else {
+                message = "正在后台生成「" + target + "」，完成后会进入该环节。";
+            }
+        } else if (ArtifactGenerationJob.REGENERATE.equals(job.getJobType())) {
+            message = "根据需求说明重新生成「"
+                    + target
+                    + "」失败"
+                    + (notBlank(job.getErrorMessage()) ? "：" + job.getErrorMessage() : "")
+                    + "。已保留当前画布和已有版本，可再点「根据需求说明重新生成」。";
         } else {
             message = (ArtifactGenerationJob.START_CODING.equals(job.getJobType())
                             ? "启动编码失败"
@@ -2320,7 +2478,10 @@ public class ArtifactFlowService {
     }
 
     private static String confirmLabelFor(String key, List<String> keys, ArtifactGenerationJob failedJob) {
-        if (failedJob != null && failedJob.failed() && notBlank(failedJob.getToArtifactKey())) {
+        if (failedJob != null
+                && failedJob.failed()
+                && notBlank(failedJob.getToArtifactKey())
+                && !ArtifactGenerationJob.REGENERATE.equals(failedJob.getJobType())) {
             if (ArtifactGenerationJob.START_CODING.equals(failedJob.getJobType())) {
                 return "重试启动编码";
             }

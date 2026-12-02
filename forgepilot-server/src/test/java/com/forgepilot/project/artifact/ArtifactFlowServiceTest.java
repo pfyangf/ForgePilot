@@ -40,6 +40,7 @@ import com.forgepilot.project.service.RequirementService.RequirementDetailView;
 import com.forgepilot.project.service.RequirementService.RequirementView;
 import com.forgepilot.project.web.ConfirmAnalysisRequest;
 import com.forgepilot.project.web.ConfirmArtifactRequest;
+import com.forgepilot.project.web.ReviseArtifactRequest;
 import com.forgepilot.project.web.ReviewDecisionRequest;
 import com.forgepilot.project.web.SaveDocumentRequest;
 import com.forgepilot.system.activity.ActivityLogRecorder;
@@ -524,6 +525,132 @@ class ArtifactFlowServiceTest {
         assertThat(requirement.getStatus()).isEqualTo("待验收");
         verify(requirementMapper).updateById(requirement);
         assertThat(result.notices()).anyMatch(item -> item.contains("验收"));
+    }
+
+
+    @Test
+    void regeneratePrototypeQueuesNewVersionWithoutAdvancingPipeline() {
+        requirement.setStatus("设计中");
+        artifacts.add(prototype(1, "<!DOCTYPE html><html><body><h1>旧稿</h1><button>开始</button></body></html>"));
+        when(aiDraftService.generate(eq(user), any(GenerateDraftRequest.class)))
+                .thenReturn(new DraftView(
+                        "PROTOTYPE_HTML",
+                        "<!DOCTYPE html><html><body><h1>新版棋盘</h1><button>重开</button><div class=\"board\"></div></body></html>",
+                        "prov-1",
+                        "model-1"));
+
+        var result = service.regenerate(user, REQ, "PROTOTYPE");
+
+        verify(aiDraftService, never()).generate(any(), any());
+        verify(taskService, never()).create(any(), any(), any());
+        assertThat(result.board().currentArtifactKey()).isEqualTo("PROTOTYPE");
+        assertThat(result.board().generation().status()).isEqualTo("PENDING");
+        assertThat(result.board().generation().jobType()).isEqualTo("REGENERATE");
+        assertThat(result.notices()).anyMatch(item -> item.contains("重新生成") && item.contains("不会进入下一环节"));
+        assertThat(artifacts).hasSize(1);
+        assertThat(requirement.getStatus()).isEqualTo("设计中");
+
+        service.processJob(jobs.get(0).getId());
+
+        verify(taskService, never()).create(any(), any(), any());
+        verify(lifecycleService, never()).saveDesignDocument(any(), any(), any());
+        assertThat(requirement.getStatus()).isEqualTo("设计中");
+        var board = service.board(user, REQ);
+        assertThat(board.currentArtifactKey()).isEqualTo("PROTOTYPE");
+        assertThat(board.generation()).isNull();
+        assertThat(board.current().confirmLabel()).contains("确认原型图");
+        assertThat(artifacts).hasSize(2);
+        assertThat(artifacts.stream().filter(item -> Boolean.TRUE.equals(item.getCurrentFlag())).findFirst())
+                .get()
+                .extracting(RequirementArtifact::getVersionNo, RequirementArtifact::getBody)
+                .containsExactly(2, artifacts.stream().filter(item -> Integer.valueOf(2).equals(item.getVersionNo())).findFirst().orElseThrow().getBody());
+        assertThat(board.current().workbench().currentVersionNo()).isEqualTo(2);
+        assertThat(board.current().body()).contains("新版棋盘");
+        assertThat(artifacts.stream().anyMatch(item -> item.getBody() != null && item.getBody().contains("旧稿"))).isTrue();
+    }
+
+    @Test
+    void regeneratePrototypeKeepsCurrentVersionWhenModelReturns429() {
+        requirement.setStatus("设计中");
+        String original = "<!DOCTYPE html><html><body><h1>原稿</h1><button>开始</button></body></html>";
+        artifacts.add(prototype(1, original));
+        when(aiDraftService.generate(eq(user), any(GenerateDraftRequest.class)))
+                .thenThrow(new ResponseStatusException(
+                        HttpStatus.BAD_GATEWAY,
+                        "模型接口返回 HTTP 429：{\"error\":{\"code\":\"free_rate_limited\",\"message\":\"Free model capacity is limited right now. Retry shortly, or add credits for higher, more stable limits: https://www.orcarouter.ai/console\"}}"));
+
+        service.regenerate(user, REQ, "PROTOTYPE");
+        service.processJob(jobs.get(0).getId());
+
+        verify(taskService, never()).create(any(), any(), any());
+        assertThat(requirement.getStatus()).isEqualTo("设计中");
+        assertThat(artifacts).hasSize(1);
+        assertThat(artifacts.get(0).getBody()).isEqualTo(original);
+        assertThat(Boolean.TRUE.equals(artifacts.get(0).getCurrentFlag())).isTrue();
+        var board = service.board(user, REQ);
+        assertThat(board.currentArtifactKey()).isEqualTo("PROTOTYPE");
+        assertThat(board.generation().status()).isEqualTo("FAILED");
+        assertThat(board.generation().jobType()).isEqualTo("REGENERATE");
+        assertThat(board.generation().error())
+                .contains("当前免费模型额度已满")
+                .contains("https://www.orcarouter.ai/console")
+                .doesNotContain("free_rate_limited")
+                .doesNotContain("{\"error\"");
+        assertThat(board.generation().message()).contains("已保留当前画布");
+        assertThat(board.current().confirmLabel()).contains("确认原型图").doesNotContain("重试生成原型图");
+    }
+
+    @Test
+    void revisePrototypeKeepsDraftAndSanitizes429() {
+        requirement.setStatus("设计中");
+        String original = "<!DOCTYPE html><html><body><h1>原稿</h1><button>开始</button></body></html>";
+        artifacts.add(prototype(1, original));
+        when(aiDraftService.generate(eq(user), any(GenerateDraftRequest.class)))
+                .thenThrow(new ResponseStatusException(
+                        HttpStatus.BAD_GATEWAY,
+                        "模型接口返回 HTTP 429：{\"error\":{\"code\":\"free_rate_limited\",\"message\":\"Free model capacity is limited right now. Add credits: https://www.orcarouter.ai/console\"}}"));
+
+        var result = service.revise(user, REQ, "PROTOTYPE", new ReviseArtifactRequest("把棋盘画清楚", original));
+
+        assertThat(artifacts).hasSize(1);
+        assertThat(artifacts.get(0).getBody()).isEqualTo(original);
+        assertThat(result.notices().get(0))
+                .contains("未能按意见重新生成")
+                .contains("已保留原稿")
+                .contains("当前免费模型额度已满")
+                .contains("https://www.orcarouter.ai/console")
+                .doesNotContain("free_rate_limited")
+                .doesNotContain("{\"error\"");
+        assertThat(result.board().currentArtifactKey()).isEqualTo("PROTOTYPE");
+        assertThat(requirement.getStatus()).isEqualTo("设计中");
+    }
+
+    @Test
+    void regeneratePrototypeIsRejectedAfterLeavingDesigner() {
+        requirement.setStatus("设计中");
+        RequirementArtifact proto = prototype(1, "<!DOCTYPE html><html><body><h1>已确认</h1><button>开始</button></body></html>");
+        proto.setConfirmedAt(java.time.Instant.now());
+        artifacts.add(proto);
+        when(lifecycleService.bundle(REQ)).thenReturn(bundleWithDesign("已有设计文档"));
+
+        assertThatThrownBy(() -> service.regenerate(user, REQ, "PROTOTYPE"))
+                .isInstanceOf(ResponseStatusException.class)
+                .hasMessageContaining("不会把需求退回");
+        assertThat(jobs).isEmpty();
+        verify(aiDraftService, never()).generate(any(), any());
+    }
+
+    private static RequirementArtifact prototype(int version, String html) {
+        RequirementArtifact proto = new RequirementArtifact();
+        proto.setId("a" + version);
+        proto.setRequirementId(REQ);
+        proto.setArtifactKey("PROTOTYPE");
+        proto.setVersionNo(version);
+        proto.setBody(html);
+        proto.setContentType("text/html");
+        proto.setCurrentFlag(true);
+        proto.setSource("MODEL");
+        return proto;
     }
 
     private Answer<Object> advance(String status) {

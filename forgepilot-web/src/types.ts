@@ -38,6 +38,7 @@ export interface WorkRequirement {
   defectId?: string
   generationStatus?: string | null
   generationTargetKey?: string | null
+  generationJobType?: string | null
   generationError?: string | null
 }
 

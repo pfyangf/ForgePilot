@@ -16,5 +16,6 @@ public record WorkbenchRequirementItem(
         int taskTotal,
         String generationStatus,
         String generationTargetKey,
+        String generationJobType,
         String generationError) {
 }

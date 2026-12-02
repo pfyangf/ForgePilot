@@ -143,20 +143,28 @@
             placeholder="例如：把棋盘再画清楚一点，并加上悔棋"
             @keydown.enter.exact.prevent="revise"
           />
-          <el-button type="primary" :disabled="!current || !draft.trim()" :loading="revising" @click="revise">发送并更新原型</el-button>
+          <el-button type="primary" :disabled="!current || !draft.trim() || busy" :loading="revising || generating" @click="revise">发送并更新原型</el-button>
         </div>
       </aside>
     </div>
 
     <div class="fp-artifact-bar">
-      <el-button v-if="showingCurrent && midMode === 'canvas'" :disabled="!current || !canvasDirty" :loading="saving" @click="saveCanvas">
+      <el-button v-if="showingCurrent && midMode === 'canvas'" :disabled="!current || !canvasDirty || generating" :loading="saving" @click="saveCanvas">
         保存画布
       </el-button>
-      <el-button :disabled="!current" :type="midMode === 'source' ? 'success' : 'default'" :loading="saving" @click="toggleEdit">
+      <el-button :disabled="!current || generating" :type="midMode === 'source' ? 'success' : 'default'" :loading="saving" @click="toggleEdit">
         {{ midMode === 'source' ? '完成编辑' : '编辑源码' }}
       </el-button>
-      <span class="hint" style="flex: 1; margin: 0">确认后将进入设计稿，不会开始编码。历史版本只可预览；回到当前版才能在画布上改。</span>
-      <el-button v-if="current && item.confirmable" type="primary" :loading="confirming" @click="confirm">
+      <el-button
+        v-if="canRegenerate"
+        :disabled="generating"
+        :loading="regenerating || generating"
+        @click="regenerateFromSpec"
+      >
+        {{ regenerateFailed ? '重试：根据需求说明重新生成' : '根据需求说明重新生成' }}
+      </el-button>
+      <span class="hint" style="flex: 1; margin: 0">{{ actionHint }}</span>
+      <el-button v-if="current && item.confirmable" type="primary" :disabled="generating" :loading="confirming" @click="confirm">
         {{ item.confirmLabel || '确认原型图，进入设计稿' }}
       </el-button>
     </div>
@@ -167,6 +175,7 @@
 import { computed, onMounted, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import { apiFetch } from '@/api/http'
+import { isFailureNotice, isRegenerateJob } from '@/domain/generationNotices'
 import PrototypeCanvasEditor from '@/components/PrototypeCanvasEditor.vue'
 
 interface ArtifactVersion {
@@ -219,11 +228,23 @@ interface AssetItem {
   platform?: boolean
 }
 
+interface GenerationState {
+  jobId?: string
+  jobType?: string
+  status?: string
+  fromArtifactKey?: string
+  toArtifactKey?: string
+  message?: string
+  error?: string
+}
+
 interface BoardPayload {
   board: {
     artifacts: ArtifactItem[]
     currentArtifactKey: string
     notices?: string[]
+    generation?: GenerationState | null
+    status?: string
   }
   notices?: string[]
 }
@@ -232,6 +253,9 @@ const props = defineProps<{
   requirementId: string
   projectId: string
   item: ArtifactItem
+  currentArtifactKey?: string
+  requirementStatus?: string
+  generation?: GenerationState | null
 }>()
 
 const emit = defineEmits<{
@@ -250,6 +274,7 @@ const uploading = ref(false)
 const revising = ref(false)
 const saving = ref(false)
 const confirming = ref(false)
+const regenerating = ref(false)
 const canvasDirty = ref(false)
 const canvasHtml = ref('')
 const fileInput = ref<HTMLInputElement | null>(null)
@@ -261,7 +286,23 @@ const versions = computed(() => workbench.value?.versions || [])
 const messages = computed(() => workbench.value?.messages || [])
 const pages = computed(() => workbench.value?.pages || [{ id: 'main', label: '主页面' }])
 const current = computed(() => Boolean(workbench.value?.html || props.item.body))
-const busy = computed(() => revising.value || saving.value || confirming.value || uploading.value)
+const generating = computed(
+  () => props.generation?.status === 'PENDING' || props.generation?.status === 'RUNNING',
+)
+const regenerateFailed = computed(
+  () => props.generation?.status === 'FAILED' && isRegenerateJob(props.generation?.jobType),
+)
+const canRegenerate = computed(() => {
+  if (props.currentArtifactKey && props.currentArtifactKey !== 'PROTOTYPE') return false
+  if (props.requirementStatus === '已关闭' || props.requirementStatus === '已发布' || props.requirementStatus === '已取消') return false
+  return Boolean(current.value)
+})
+const actionHint = computed(() => {
+  if (generating.value) return props.generation?.message || '正在根据需求说明重新生成原型图，完成后会新增一版。'
+  if (regenerateFailed.value) return props.generation?.message || '重新生成失败，已保留当前画布。可再点重试，或改用对话微调。'
+  return '确认后将进入设计稿，不会开始编码。也可以一键按当前需求说明重新出一版。历史版本只可预览；回到当前版才能在画布上改。'
+})
+const busy = computed(() => revising.value || saving.value || confirming.value || uploading.value || regenerating.value || generating.value)
 const showingCurrent = computed(() => {
   const currentNo = workbench.value?.currentVersionNo
   return viewingVersion.value == null || currentNo == null || viewingVersion.value === currentNo
@@ -389,11 +430,33 @@ async function revise() {
     draft.value = ''
     canvasDirty.value = false
     emit('updated', result)
-    ElMessage.success(result.notices?.[0] || '原型已按意见更新')
+    const notice = result.notices?.[0] || '原型已按意见更新'
+    if (isFailureNotice(notice)) {
+      ElMessage.error(notice)
+    } else {
+      ElMessage.success(notice)
+    }
   } catch (err) {
     ElMessage.error(err instanceof Error ? err.message : '未能按意见更新原型')
   } finally {
     revising.value = false
+  }
+}
+
+async function regenerateFromSpec() {
+  if (!canRegenerate.value || generating.value) return
+  regenerating.value = true
+  try {
+    const result = await apiFetch<BoardPayload>(`/api/v1/requirements/${props.requirementId}/artifacts/PROTOTYPE/regenerate`, {
+      method: 'POST',
+    })
+    canvasDirty.value = false
+    emit('updated', result)
+    ElMessage.success(result.notices?.[0] || '已开始根据需求说明重新生成原型图')
+  } catch (err) {
+    ElMessage.error(err instanceof Error ? err.message : '未能重新生成原型图')
+  } finally {
+    regenerating.value = false
   }
 }
 

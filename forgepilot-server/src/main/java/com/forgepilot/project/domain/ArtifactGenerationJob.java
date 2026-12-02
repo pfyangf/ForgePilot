@@ -14,6 +14,7 @@ public class ArtifactGenerationJob {
 
     public static final String GENERATE_NEXT = "GENERATE_NEXT";
     public static final String START_CODING = "START_CODING";
+    public static final String REGENERATE = "REGENERATE";
     public static final String PENDING = "PENDING";
     public static final String RUNNING = "RUNNING";
     public static final String SUCCEEDED = "SUCCEEDED";

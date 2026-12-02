@@ -119,6 +119,9 @@
         :requirement-id="id"
         :project-id="projectId"
         :item="focused!"
+        :current-artifact-key="board.currentArtifactKey"
+        :requirement-status="board.status"
+        :generation="board.generation"
         @updated="onWorkbenchUpdated"
       />
 
@@ -251,6 +254,7 @@ import BranchPill from '@/components/BranchPill.vue'
 import FlowBoard from '@/components/FlowBoard.vue'
 import HelpTip from '@/components/HelpTip.vue'
 import PrototypeWorkbench from '@/components/PrototypeWorkbench.vue'
+import { isFailureNotice, isRegenerateJob } from '@/domain/generationNotices'
 import { apiFetch } from '@/api/http'
 import { confirmLabel, sceneName, type ArtifactKey } from '@/domain/artifacts'
 import { HELP } from '@/domain/help'
@@ -474,6 +478,7 @@ async function reload() {
 
 function applyBoard(next: ArtifactBoard, opts?: { jumpToCurrent?: boolean; announce?: boolean }) {
   const previousStatus = board.value?.generation?.status
+  const previousJobType = board.value?.generation?.jobType
   board.value = next
   if (opts?.jumpToCurrent || !focusedKey.value) {
     focusedKey.value = next.currentArtifactKey
@@ -488,13 +493,20 @@ function applyBoard(next: ArtifactBoard, opts?: { jumpToCurrent?: boolean; annou
   const nextStatus = next.generation?.status
   if (opts?.announce && previousStatus && previousStatus !== 'SUCCEEDED' && previousStatus !== 'FAILED') {
     if (!nextStatus || nextStatus === 'SUCCEEDED') {
-      notices.value = next.notices?.length ? next.notices : [`已生成${current?.label || '下一环节'}，请确认或修改。`]
+      const regenerated = isRegenerateJob(previousJobType)
+      notices.value = next.notices?.length
+        ? next.notices
+        : [
+            regenerated
+              ? '已根据需求说明重新生成新版原型，上一版仍可在版本切换中查看。'
+              : `已生成${current?.label || '下一环节'}，请确认或修改。`,
+          ]
       error.value = ''
       focusedKey.value = next.currentArtifactKey
       editBody.value = (next.artifacts.find((item) => item.key === next.currentArtifactKey) || next.current)?.body || ''
       ElMessage.success(notices.value[0])
     } else if (nextStatus === 'FAILED') {
-      error.value = next.generation?.message || next.generation?.error || '生成下一环节失败'
+      error.value = next.generation?.message || next.generation?.error || '生成失败'
       ElMessage.error(error.value)
     }
   }
@@ -575,8 +587,15 @@ async function applyRevision() {
     notices.value = result.notices || []
     const current = result.board.artifacts.find((item) => item.key === focused.value?.key)
     editBody.value = current?.body || editBody.value
-    revision.value = ''
-    ElMessage.success(notices.value[0] || '生成物已按意见更新')
+    revision.value = isFailureNotice(notices.value[0]) ? revision.value : ''
+    const notice = notices.value[0] || '生成物已按意见更新'
+    if (isFailureNotice(notice)) {
+      error.value = notice
+      ElMessage.error(notice)
+    } else {
+      error.value = ''
+      ElMessage.success(notice)
+    }
   } catch (err) {
     error.value = err instanceof Error ? err.message : '未能按意见重新生成'
     ElMessage.error(error.value)
@@ -674,13 +693,14 @@ async function confirmReopen() {
 }
 
 function onWorkbenchUpdated(payload: { board: ArtifactBoard; notices?: string[] }) {
-  board.value = { ...(board.value || ({} as ArtifactBoard)), ...payload.board }
+  applyBoard(payload.board)
   notices.value = payload.notices || payload.board.notices || []
-  if (payload.board.currentArtifactKey) {
-    focusedKey.value = payload.board.currentArtifactKey
+  const notice = notices.value[0]
+  if (notice && isFailureNotice(notice)) {
+    error.value = notice
+  } else if (notice) {
+    error.value = ''
   }
-  const current = payload.board.artifacts.find((item) => item.key === (focusedKey.value || payload.board.currentArtifactKey))
-  editBody.value = current?.body || ''
   editing.value = false
 }
 

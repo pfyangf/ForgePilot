@@ -167,6 +167,7 @@ public class WorkbenchService {
                     counts[1],
                     job == null ? null : job.getStatus(),
                     job == null ? null : job.getToArtifactKey(),
+                    job == null ? null : job.getJobType(),
                     job == null ? null : job.getErrorMessage()));
         }
 

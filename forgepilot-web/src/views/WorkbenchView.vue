@@ -343,11 +343,23 @@ function isGenerationFailed(row: { generationStatus?: string | null }) {
   return row.generationStatus === 'FAILED'
 }
 
-function generationCaption(row: { generationStatus?: string | null; generationTargetKey?: string | null; generationError?: string | null }) {
+function generationCaption(row: {
+  generationStatus?: string | null
+  generationTargetKey?: string | null
+  generationJobType?: string | null
+  generationError?: string | null
+}) {
+  const regenerating = row.generationJobType === 'REGENERATE'
   if (isGenerating(row)) {
+    if (regenerating) {
+      return '正在根据需求说明重新生成原型图，完成后会新增一版，不会进入下一环节'
+    }
     return row.generationTargetKey ? `正在生成${labelOf(row.generationTargetKey)}，完成后会进入该环节` : '正在后台生成下一环节'
   }
   if (isGenerationFailed(row)) {
+    if (regenerating) {
+      return `根据需求说明重新生成原型图失败${row.generationError ? `：${row.generationError}` : ''}，已保留当前画布`
+    }
     const target = row.generationTargetKey ? `「${labelOf(row.generationTargetKey)}」` : '下一环节'
     return `生成${target}失败${row.generationError ? `：${row.generationError}` : ''}，仍停在当前已确认节点`
   }

@@ -31,6 +31,7 @@ interface ApiRequirement {
   taskTotal: number
   generationStatus?: string | null
   generationTargetKey?: string | null
+  generationJobType?: string | null
   generationError?: string | null
 }
 
@@ -160,6 +161,7 @@ function toRequirement(item: ApiRequirement): WorkRequirement {
     taskTotal: item.taskTotal,
     generationStatus: item.generationStatus,
     generationTargetKey: item.generationTargetKey,
+    generationJobType: item.generationJobType,
     generationError: item.generationError,
   }
 }

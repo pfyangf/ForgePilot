@@ -84,6 +84,12 @@ public class RequirementController {
         return artifactFlowService.revise(AuthContext.require(), requirementId, artifactKey, request);
     }
 
+    @PostMapping("/{requirementId}/artifacts/{artifactKey}/regenerate")
+    public ArtifactActionResult regenerateArtifact(
+            @PathVariable String requirementId, @PathVariable String artifactKey) {
+        return artifactFlowService.regenerate(AuthContext.require(), requirementId, artifactKey);
+    }
+
     @PostMapping("/{requirementId}/artifacts/{artifactKey}/save")
     public ArtifactActionResult saveArtifact(
             @PathVariable String requirementId,
