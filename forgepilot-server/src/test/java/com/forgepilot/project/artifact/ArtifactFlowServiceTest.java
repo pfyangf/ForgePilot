@@ -210,7 +210,7 @@ class ArtifactFlowServiceTest {
         when(aiDraftService.generate(eq(user), any(GenerateDraftRequest.class)))
                 .thenReturn(new DraftView(
                         "PROTOTYPE_HTML",
-                        "<!DOCTYPE html><html><body><h1>人事原型</h1></body></html>",
+                        "<!DOCTYPE html><html><body><h1>人事原型</h1><button>进入系统</button></body></html>",
                         "prov-1",
                         "model-1"));
 
@@ -247,7 +247,7 @@ class ArtifactFlowServiceTest {
     }
 
     @Test
-    void confirmRequirementStaysOnSpecWhenGenerationFailsAndRetrySucceeds() {
+    void confirmRequirementFallsBackToClickablePrototypeWhenModelFails() {
         when(requirementService.confirmAnalysis(eq(user), eq(REQ), any(ConfirmAnalysisRequest.class)))
                 .thenAnswer(advance("待需求评审"));
         when(lifecycleService.reviewRequirement(eq(user), eq(REQ), any(ReviewDecisionRequest.class)))
@@ -265,43 +265,22 @@ class ArtifactFlowServiceTest {
         assertThat(result.board().currentArtifactKey()).isEqualTo("REQUIREMENT");
         service.processJob(jobs.get(0).getId());
 
-        verify(lifecycleService, never()).reviewRequirement(any(), any(), any());
+        verify(lifecycleService).reviewRequirement(eq(user), eq(REQ), any(ReviewDecisionRequest.class));
         verify(lifecycleService, never()).saveDesignDocument(any(), any(), any());
         verify(taskService, never()).create(any(), any(), any());
-        assertThat(artifacts).isEmpty();
-        var failed = service.board(user, REQ);
-        assertThat(failed.currentArtifactKey()).isEqualTo("REQUIREMENT");
-        assertThat(requirement.getStatus()).isEqualTo("待需求评审");
-        assertThat(failed.generation()).isNotNull();
-        assertThat(failed.generation().status()).isEqualTo("FAILED");
-        assertThat(failed.generation().error()).contains("HTTP 401");
-        assertThat(failed.generation().error()).doesNotContain("Bearer ");
-        assertThat(failed.current().confirmable()).isTrue();
-        assertThat(failed.current().confirmLabel()).contains("重试生成原型图");
-        assertThat(jobs.get(0).getStatus()).isEqualTo("FAILED");
-
-        when(aiDraftService.generate(eq(user), any(GenerateDraftRequest.class)))
-                .thenReturn(new DraftView(
-                        "PROTOTYPE_HTML",
-                        "<!DOCTYPE html><html><body><h1>乘法表</h1></body></html>",
-                        "prov-1",
-                        "model-1"));
-        var retried = service.confirm(
-                user,
-                REQ,
-                "REQUIREMENT",
-                new ConfirmArtifactRequest("需求说明", requirement.getDescription(), null, List.of("实现页面"), null, null, null));
-        assertThat(retried.board().currentArtifactKey()).isEqualTo("REQUIREMENT");
-        assertThat(retried.board().generation().status()).isEqualTo("PENDING");
-        service.processJob(jobs.get(1).getId());
-        var recovered = service.board(user, REQ);
-        assertThat(recovered.currentArtifactKey()).isEqualTo("PROTOTYPE");
-        assertThat(recovered.generation()).isNull();
-        assertThat(artifacts.get(0).getBody()).contains("<!DOCTYPE html>");
+        var board = service.board(user, REQ);
+        assertThat(board.currentArtifactKey()).isEqualTo("PROTOTYPE");
+        assertThat(requirement.getStatus()).isEqualTo("设计中");
+        assertThat(board.generation()).isNull();
+        assertThat(jobs.get(0).getStatus()).isEqualTo("SUCCEEDED");
+        assertThat(artifacts).isNotEmpty();
+        assertThat(artifacts.get(0).getSource()).isEqualTo("FALLBACK");
+        assertThat(artifacts.get(0).getBody()).contains("id=\"run\"").doesNotContain("...board...");
+        assertThat(board.current().workbench().fallback()).isTrue();
     }
 
     @Test
-    void confirmRequirementRejectsDocumentLikePrototypeAndStaysOnSpec() {
+    void confirmRequirementRejectsDocumentLikePrototypeAndFallsBackToPlayableBoard() {
         when(requirementService.confirmAnalysis(eq(user), eq(REQ), any(ConfirmAnalysisRequest.class)))
                 .thenAnswer(advance("待需求评审"));
         when(lifecycleService.reviewRequirement(eq(user), eq(REQ), any(ReviewDecisionRequest.class)))
@@ -325,19 +304,20 @@ class ArtifactFlowServiceTest {
 
         service.processJob(jobs.get(0).getId());
 
-        verify(lifecycleService, never()).reviewRequirement(any(), any(), any());
+        verify(lifecycleService).reviewRequirement(eq(user), eq(REQ), any(ReviewDecisionRequest.class));
         verify(taskService, never()).create(any(), any(), any());
-        var failed = service.board(user, REQ);
-        assertThat(failed.currentArtifactKey()).isEqualTo("REQUIREMENT");
-        assertThat(requirement.getStatus()).isEqualTo("待需求评审");
-        assertThat(failed.generation()).isNotNull();
-        assertThat(failed.generation().status()).isEqualTo("FAILED");
-        assertThat(failed.generation().error()).contains("说明文档或占位草稿");
-        assertThat(failed.generation().error()).doesNotContain("...board...");
-        assertThat(failed.current().confirmable()).isTrue();
-        assertThat(failed.current().confirmLabel()).contains("重试生成原型图");
-        assertThat(jobs.get(0).getStatus()).isEqualTo("FAILED");
-        assertThat(artifacts).isEmpty();
+        var board = service.board(user, REQ);
+        assertThat(board.currentArtifactKey()).isEqualTo("PROTOTYPE");
+        assertThat(requirement.getStatus()).isEqualTo("设计中");
+        assertThat(board.generation()).isNull();
+        assertThat(jobs.get(0).getStatus()).isEqualTo("SUCCEEDED");
+        assertThat(artifacts).hasSize(1);
+        assertThat(artifacts.get(0).getSource()).isEqualTo("FALLBACK");
+        assertThat(artifacts.get(0).getBody())
+                .contains("id=\"board\"")
+                .contains("data-row=\"14\"")
+                .doesNotContain("...board...");
+        assertThat(artifacts.get(0).getBody().split("class=\"cell\"", -1).length - 1).isEqualTo(225);
     }
 
     @Test
@@ -626,7 +606,37 @@ class ArtifactFlowServiceTest {
     }
 
     @Test
-    void regeneratePrototypeIsRejectedAfterLeavingDesigner() {
+    void regenerateReplacesUnusableCanvasWithFallbackOn429() {
+        requirement.setStatus("设计中");
+        requirement.setTitle("五子棋对战");
+        requirement.setDescription("15×15 本地双人同屏，黑棋先行。");
+        artifacts.add(prototype(1, "<!DOCTYPE html><html><body><h1>五子棋对战</h1><p>对局规则</p><p>...board...</p></body></html>"));
+        when(aiDraftService.generate(eq(user), any(GenerateDraftRequest.class)))
+                .thenThrow(new ResponseStatusException(
+                        HttpStatus.BAD_GATEWAY,
+                        "模型接口返回 HTTP 429：{\"error\":{\"code\":\"free_rate_limited\",\"message\":\"Free model capacity is limited right now. Retry shortly, or add credits for higher, more stable limits: https://www.orcarouter.ai/console\"}}"));
+
+        service.regenerate(user, REQ, "PROTOTYPE");
+        service.processJob(jobs.get(0).getId());
+
+        verify(taskService, never()).create(any(), any(), any());
+        assertThat(requirement.getStatus()).isEqualTo("设计中");
+        assertThat(jobs.get(0).getStatus()).isEqualTo("SUCCEEDED");
+        var board = service.board(user, REQ);
+        assertThat(board.currentArtifactKey()).isEqualTo("PROTOTYPE");
+        assertThat(board.generation()).isNull();
+        assertThat(artifacts).hasSize(2);
+        assertThat(board.current().workbench().currentVersionNo()).isEqualTo(2);
+        assertThat(board.current().body())
+                .contains("id=\"board\"")
+                .contains("data-row=\"14\"")
+                .doesNotContain("...board...");
+        assertThat(board.current().body().split("class=\"cell\"", -1).length - 1).isEqualTo(225);
+        assertThat(board.current().workbench().fallback()).isTrue();
+        assertThat(artifacts.stream().anyMatch(item -> item.getBody() != null && item.getBody().contains("...board..."))).isTrue();
+    }
+
+        void regeneratePrototypeIsRejectedAfterLeavingDesigner() {
         requirement.setStatus("设计中");
         RequirementArtifact proto = prototype(1, "<!DOCTYPE html><html><body><h1>已确认</h1><button>开始</button></body></html>");
         proto.setConfirmedAt(java.time.Instant.now());

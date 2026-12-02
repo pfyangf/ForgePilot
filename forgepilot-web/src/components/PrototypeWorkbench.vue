@@ -129,7 +129,7 @@
         <div class="fp-proto__messages">
           <div v-for="message in messages" :key="message.id" class="fp-proto__msg" :class="`is-${message.role}`">
             <div class="fp-proto__msg-role">{{ message.role === 'user' ? '你' : '系统' }}</div>
-            <div class="fp-proto__msg-body">{{ message.body }}</div>
+            <div class="fp-proto__msg-body">{{ sanitizeDisplayedNotice(message.body) }}</div>
             <div v-if="message.versionNo" class="hint">对应第{{ message.versionNo }}版</div>
           </div>
           <p v-if="!messages.length" class="hint">还没有对话。生成后的说明会出现在这里，你也可以继续提修改意见。</p>
@@ -163,7 +163,8 @@
       >
         {{ regenerateFailed ? '重试：根据需求说明重新生成' : '根据需求说明重新生成' }}
       </el-button>
-      <span class="hint" style="flex: 1; margin: 0">{{ actionHint }}</span>
+      <span style="flex: 1"></span>
+      <HelpTip :text="HELP.prototypeActions" />
       <el-button v-if="current && item.confirmable" type="primary" :disabled="generating" :loading="confirming" @click="confirm">
         {{ item.confirmLabel || '确认原型图，进入设计稿' }}
       </el-button>
@@ -175,7 +176,9 @@
 import { computed, onMounted, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import { apiFetch } from '@/api/http'
-import { isFailureNotice, isRegenerateJob } from '@/domain/generationNotices'
+import { isFailureNotice, isRegenerateJob, sanitizeDisplayedNotice } from '@/domain/generationNotices'
+import HelpTip from '@/components/HelpTip.vue'
+import { HELP } from '@/domain/help'
 import PrototypeCanvasEditor from '@/components/PrototypeCanvasEditor.vue'
 
 interface ArtifactVersion {
@@ -296,11 +299,6 @@ const canRegenerate = computed(() => {
   if (props.currentArtifactKey && props.currentArtifactKey !== 'PROTOTYPE') return false
   if (props.requirementStatus === '已关闭' || props.requirementStatus === '已发布' || props.requirementStatus === '已取消') return false
   return Boolean(current.value)
-})
-const actionHint = computed(() => {
-  if (generating.value) return props.generation?.message || '正在根据需求说明重新生成原型图，完成后会新增一版。'
-  if (regenerateFailed.value) return props.generation?.message || '重新生成失败，已保留当前画布。可再点重试，或改用对话微调。'
-  return '确认后将进入设计稿，不会开始编码。也可以一键按当前需求说明重新出一版。历史版本只可预览；回到当前版才能在画布上改。'
 })
 const busy = computed(() => revising.value || saving.value || confirming.value || uploading.value || regenerating.value || generating.value)
 const showingCurrent = computed(() => {

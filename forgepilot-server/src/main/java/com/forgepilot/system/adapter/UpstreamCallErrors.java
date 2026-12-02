@@ -107,7 +107,15 @@ public final class UpstreamCallErrors {
         return sanitized == null || sanitized.isBlank() ? "生成失败，请重试" : sanitized;
     }
 
-    static String rateLimitMessage(String message) {
+    public static boolean isRateLimited(String message) {
+        return rateLimitMessage(message) != null
+                || (message != null
+                        && (message.contains("额度已满")
+                                || message.contains("请求过于频繁")
+                                || message.contains("HTTP 429")));
+    }
+
+        static String rateLimitMessage(String message) {
         if (message == null || message.isBlank()) {
             return null;
         }

@@ -7,7 +7,8 @@
       <button type="button" :class="{ 'is-active': device === 'desktop' }" @click="setDevice('desktop')">桌面</button>
       <button type="button" :class="{ 'is-active': device === 'tablet' }" @click="setDevice('tablet')">平板</button>
       <button type="button" :class="{ 'is-active': device === 'mobile' }" @click="setDevice('mobile')">手机</button>
-      <span class="hint" style="margin-left: auto">画布中不运行脚本；要试玩请切到「可点击预览」。</span>
+      <span style="margin-left: auto"></span>
+      <HelpTip :text="HELP.prototypeCanvas" />
     </div>
     <div ref="editorEl" class="fp-gjs__editor"></div>
   </div>
@@ -17,6 +18,8 @@
 import { nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import type { Editor } from 'grapesjs'
 import { composePrototypeHtml, parsePrototypeHtml } from '@/domain/prototypeCanvas'
+import HelpTip from '@/components/HelpTip.vue'
+import { HELP } from '@/domain/help'
 
 const props = defineProps<{
   html: string

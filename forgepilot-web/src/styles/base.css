@@ -2091,3 +2091,11 @@ html.light .content {
 @media (max-width: 1200px) {
   .fp-gjs, .fp-gjs__editor { min-height: 420px; }
 }
+
+
+.fp-help-tip-popper {
+  max-width: 320px;
+  line-height: 1.55;
+  white-space: pre-wrap;
+  word-break: break-word;
+}

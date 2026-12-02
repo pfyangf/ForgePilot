@@ -65,6 +65,11 @@ public final class PrototypeHtml {
      * 模型若只输出了需求说明、规则正文或「...board...」一类占位，应拒绝并改用本地可点击草稿。
      */
     public static boolean shouldRejectAsNonUi(String html) {
+        return shouldRejectAsNonUi(html, null);
+    }
+
+    /** 结合需求类型判断：棋盘类必须有真实格子，不能只靠空的 board 容器或说明文字过关。 */
+    public static boolean shouldRejectAsNonUi(String html, Requirement requirement) {
         if (isBlank(html) || !looksLikeHtml(html)) {
             return true;
         }
@@ -73,7 +78,14 @@ public final class PrototypeHtml {
         if (containsUiPlaceholder(markup, lower)) {
             return true;
         }
-        return looksLikeSpecDocument(markup, lower) && !hasInteractiveSurface(markup, lower);
+        if (isBoardGame(requirement)) {
+            return !hasPlayableBoard(markup, lower, requirement);
+        }
+        return !hasInteractiveSurface(markup, lower);
+    }
+
+    public static boolean isUsable(String html, Requirement requirement) {
+        return !shouldRejectAsNonUi(html, requirement);
     }
 
     public static boolean isBoardGame(Requirement requirement) {
@@ -813,6 +825,8 @@ public final class PrototypeHtml {
         String[] needles = {
             "...board...",
             "…board…",
+            "... board ...",
+            "… board …",
             "...棋盘...",
             "…棋盘…",
             "[棋盘]",
@@ -822,7 +836,13 @@ public final class PrototypeHtml {
             "board goes here",
             "placeholder for the board",
             "<!-- board -->",
-            "<!--棋盘-->"
+            "<!--棋盘-->",
+            "lorem ipsum",
+            "标题一",
+            "示例文字",
+            "your content here",
+            "[insert board]",
+            "{{board}}"
         };
         for (String needle : needles) {
             if (lower.contains(needle.toLowerCase(Locale.ROOT)) || markup.contains(needle)) {
@@ -840,9 +860,16 @@ public final class PrototypeHtml {
         if (lower.matches("(?s).*<(h[1-3]|p|li)[^>]{0,80}>\\s*(需求背景|背景与目标|验收标准|规则说明|功能范围|待确认问题|需求说明).*")) {
             return true;
         }
-        if (markup.contains("需求背景") || markup.contains("验收标准") || markup.contains("规则说明") || markup.contains("待确认问题")) {
+        if (markup.contains("需求背景")
+                || markup.contains("验收标准")
+                || markup.contains("规则说明")
+                || markup.contains("对局规则")
+                || markup.contains("待确认问题")
+                || markup.contains("轮流落子")
+                || markup.contains("连成五子")
+                || markup.contains("黑棋先行")) {
             String visible = markup.replaceAll("(?is)<[^>]+>", " ").replaceAll("\\s+", " ").trim();
-            return visible.length() > 180;
+            return visible.length() > 120;
         }
         String visible = markup.replaceAll("(?is)<[^>]+>", " ").replaceAll("\\s+", " ").trim();
         int paragraphs = countOf(lower, "<p");
@@ -855,18 +882,26 @@ public final class PrototypeHtml {
                 || lower.contains("<select")
                 || lower.contains("<textarea")
                 || lower.contains("<canvas")
-                || lower.contains("role=\"grid\"")
-                || lower.contains("data-board")
-                || lower.contains("id=\"board\"")
-                || lower.contains("class=\"board\"")
-                || lower.contains("class='board'")) {
+                || lower.contains("role=\"grid\"")) {
             return true;
         }
+        return hasPlayableBoard(markup, lower, null);
+    }
+
+    private static boolean hasPlayableBoard(String markup, String lower, Requirement requirement) {
         int cells = countOf(lower, "class=\"cell\"")
                 + countOf(lower, "class='cell'")
                 + countOf(lower, "data-row=")
                 + countOf(lower, "<td");
-        return cells >= 8;
+        return cells >= minBoardCells(requirement);
+    }
+
+    private static int minBoardCells(Requirement requirement) {
+        if (requirement != null
+                && containsAny(requirementText(requirement), "井字棋", "tic-tac-toe", "tictactoe")) {
+            return 9;
+        }
+        return 81;
     }
 
     private static String stripNonVisual(String html) {

@@ -83,10 +83,23 @@ class PrototypeHtmlTest {
                 <p>……</p>
                 </body></html>
                 """;
-        assertThat(PrototypeHtml.shouldRejectAsNonUi(dump)).isTrue();
+        Requirement gomoku = new Requirement();
+        gomoku.setTitle("五子棋对战");
+        gomoku.setDescription("15×15 本地双人同屏，黑棋先行。");
+        assertThat(PrototypeHtml.shouldRejectAsNonUi(dump, gomoku)).isTrue();
+        assertThat(PrototypeHtml.isUsable(dump, gomoku)).isFalse();
         assertThat(PrototypeHtml.shouldRejectAsNonUi("<!DOCTYPE html><html><body><h1>人事原型</h1></body></html>"))
-                .isFalse();
+                .isTrue();
+        assertThat(PrototypeHtml.shouldRejectAsNonUi(
+                        "<!DOCTYPE html><html><body><h1>五子棋对战</h1><p>对局规则</p><div class=\"board\" id=\"board\"></div></body></html>",
+                        gomoku))
+                .isTrue();
+        String playable = PrototypeHtml.fallback(gomoku, List.of(), null);
+        assertThat(PrototypeHtml.isUsable(playable, gomoku)).isTrue();
         assertThat(PrototypeHtml.extractHtml(dump)).contains("...board...");
+        assertThat(PrototypeHtml.shouldRejectAsNonUi(
+                        "<!DOCTYPE html><html><body><h1>标题一</h1><p>Lorem ipsum dolor sit amet</p><p>示例文字</p></body></html>"))
+                .isTrue();
     }
 
     private static AssetLibraryItem color(String name, String value) {

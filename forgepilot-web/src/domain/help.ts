@@ -19,6 +19,10 @@ export const HELP = {
     '未发布的需求可以关闭。关闭后不会再进入后续环节，进行中的编码任务会尝试按平台已有能力取消。已发布的需求不能用这个动作撤回发布。',
   reopenRequirement:
     '重新打开会回到关闭前的环节，不会自动开工、自动合并或自动进入下一环节。',
+  prototypeActions:
+    '确认后将进入设计稿，不会开始编码。也可以一键按当前需求说明重新出一版。历史版本只可预览；回到当前版才能在画布上改。',
+  prototypeCanvas:
+    '画布中不运行脚本；要试玩请切到「可点击预览」。',
 } as const
 
 export type HelpKey = keyof typeof HELP

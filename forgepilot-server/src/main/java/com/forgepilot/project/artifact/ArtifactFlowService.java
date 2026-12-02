@@ -206,17 +206,18 @@ public class ArtifactFlowService {
         if (SceneCatalog.isVersionedKey(key)) {
             appendMessage(user, requirement, key, "user", instruction, currentVersionNo(requirement.getId(), key));
         }
-        GeneratedText generated = generateForKey(user, requirement, key, instruction, currentBody);
+        GeneratedText generated = SceneCatalog.PROTOTYPE.equals(key)
+                ? generatePrototypeWithRetry(user, requirement, instruction, currentBody)
+                : generateForKey(user, requirement, key, instruction, currentBody);
         List<String> notices = new ArrayList<>();
         String body;
         boolean persisted = false;
         if (!generated.ok()) {
             String reason = generated.error();
-            if (SceneCatalog.PROTOTYPE.equals(key) && !notBlank(currentBody)) {
-                body = PrototypeHtml.fallback(requirement, assetsFor(user, requirement), reason);
-                persistVersion(user, requirement, key, body, "text/html", "FALLBACK", reason);
+            if (SceneCatalog.PROTOTYPE.equals(key) && !currentPrototypeUsable(requirement) && !PrototypeHtml.isUsable(currentBody, requirement)) {
+                body = persistPrototypeFallback(user, requirement, reason);
                 persisted = true;
-                notices.add("模型未能生成原型图"
+                notices.add("模型未能生成可用的原型图"
                         + (notBlank(reason) ? "：" + reason : "")
                         + "。已整理一份可点击的本地草稿，请审阅或继续修改。");
             } else if (SceneCatalog.VISUAL_DESIGN.equals(key) && !notBlank(currentBody)) {
@@ -266,14 +267,18 @@ public class ArtifactFlowService {
                 ? request.instruction().trim()
                 : defaultGenerateHint(key);
         String currentBody = currentBody(requirement, key);
-        GeneratedText generated = generateForKey(user, requirement, key, instruction, currentBody);
+        GeneratedText generated = SceneCatalog.PROTOTYPE.equals(key)
+                ? generatePrototypeWithRetry(user, requirement, instruction, currentBody)
+                : generateForKey(user, requirement, key, instruction, currentBody);
         List<String> notices = new ArrayList<>();
         if (!generated.ok()) {
             String reasonSuffix = notBlank(generated.error()) ? "：" + generated.error() : "";
-            if (!notBlank(currentBody)) {
+            if (SceneCatalog.PROTOTYPE.equals(key) && !PrototypeHtml.isUsable(currentBody, requirement)) {
+                persistPrototypeFallback(user, requirement, generated.error());
+                notices.add("模型未能生成可用的原型图" + reasonSuffix + "。已整理一份可点击的本地草稿，可直接改或确认。");
+            } else if (!notBlank(currentBody)) {
                 if (SceneCatalog.PROTOTYPE.equals(key)) {
-                    String fallback = PrototypeHtml.fallback(requirement, assetsFor(user, requirement), generated.error());
-                    persistVersion(user, requirement, key, fallback, "text/html", "FALLBACK", generated.error());
+                    persistPrototypeFallback(user, requirement, generated.error());
                 } else if (SceneCatalog.VISUAL_DESIGN.equals(key)) {
                     String fallback = fallbackVisualDesign(
                             requirement,
@@ -1221,7 +1226,7 @@ public class ArtifactFlowService {
     private static String defaultGenerateHint(String key) {
         return switch (key) {
             case SceneCatalog.DESIGN -> "请根据需求说明和适用规约写一份可直接确认的设计文档，必须包含：背景与目标、功能说明与页面结构、交互说明、技术方案、数据与校验、规范与约束、验收标准。「规范与约束」应引用适用的平台/租户/本项目规约文档（写明层次和标题），并补充与本需求相关的界面、代码和测试约束。不要把提交规则原文整段粘贴进正文。不要只重复需求原文，不要编造仓库或分支名。";
-            case SceneCatalog.PROTOTYPE -> "请根据需求说明和素材库输出一份完整、可直接点击操作的单文件 HTML 界面原型，必须是真实界面而不是需求说明或设计文档。使用苹果科技白+蓝，蓝色只做强调。棋盘、按钮、输入、列表等都要实际渲染出来，禁止用省略号、...board...、此处为棋盘或纯文字段落代替界面。例如五子棋必须画出可见的 15×15 棋盘格子、当前行棋方和重开/悔棋，点击格子能落子。脚本写在 script 标签里并用事件监听，不要用内联 onclick。不要编造仓库或分支名。";
+            case SceneCatalog.PROTOTYPE -> "请根据需求说明和素材库输出一份完整、可直接点击操作的单文件 HTML 界面原型。目标是用户能在预览里直接试玩的真实界面，而不是需求说明、规则文档、Markdown 或设计说明。使用苹果科技白+蓝，蓝色只做强调。用真实控件拼出完整布局（顶栏或对局信息、主操作区、状态反馈），文案写成产品用语，不要 Lorem ipsum、「标题一」「示例文字」。棋盘、按钮、输入、列表都必须是真实 DOM：五子棋必须用 15×15 个格子（button 或带 data-row/data-col 的单元格）画出可见棋盘，并显示当前行棋方、重开和悔棋，点击格子能落子。禁止输出 ...board...、省略号、此处为棋盘、空白 board 容器或只用文字描述棋盘。多页用真实链接或分区，不要写「这里跳转」。脚本写在 script 标签里并用事件监听，不要用内联 onclick。不要编造仓库或分支名。";
             case SceneCatalog.VISUAL_DESIGN -> "请根据已确认的原型、需求说明和适用规约写一份可直接确认的设计稿，包含设计目标、页面结构、视觉规范、组件与状态、与原型的对应关系和规范与约束。「规范与约束」应引用适用规约文档的层次和标题，不要把提交规则原文整段粘贴进正文。不要编造仓库或分支名。";
             case SceneCatalog.DEFECT -> "请把缺陷现象、复现步骤和期望结果写清楚，便于直接开始修复。";
             default -> "请根据用户填写的标题和描述，生成结构清楚、可直接确认的需求说明。只写背景、目标、范围和待确认问题等需求内容，不要写入平台/公司/项目规约，也不要写「规范与约束」章节。";
@@ -1619,20 +1624,30 @@ public class ArtifactFlowService {
                 : currentBody(requirement, job.getFromArtifactKey());
         if (SceneCatalog.PROTOTYPE.equals(toKey)) {
             if (currentArtifact(requirement.getId(), SceneCatalog.PROTOTYPE) == null) {
-                GeneratedText generated = generateForKey(
-                        user, requirement, SceneCatalog.PROTOTYPE, defaultGenerateHint(SceneCatalog.PROTOTYPE), source);
-                if (!generated.ok()) {
-                    failJob(job, generated.error());
-                    return;
+                GeneratedText generated = generatePrototypeWithRetry(
+                        user, requirement, defaultGenerateHint(SceneCatalog.PROTOTYPE), source);
+                if (generated.ok()) {
+                    persistVersion(user, requirement, SceneCatalog.PROTOTYPE, generated.text(), "text/html", "MODEL", null);
+                    appendMessage(
+                            user,
+                            requirement,
+                            SceneCatalog.PROTOTYPE,
+                            "system",
+                            "已根据需求说明在画布中生成第 1 版原型，可预览操作、用对话修改，或在画布上微调。",
+                            1);
+                } else {
+                    String reason = notBlank(generated.error()) ? generated.error() : "模型未能生成可用的原型图";
+                    persistPrototypeFallback(user, requirement, reason);
+                    appendMessage(
+                            user,
+                            requirement,
+                            SceneCatalog.PROTOTYPE,
+                            "system",
+                            "模型未能生成可用的原型图"
+                                    + "：" + reason
+                                    + "。已整理一份可点击的本地草稿，请在「可点击预览」中试玩，或继续修改。",
+                            1);
                 }
-                persistVersion(user, requirement, SceneCatalog.PROTOTYPE, generated.text(), "text/html", "MODEL", null);
-                appendMessage(
-                        user,
-                        requirement,
-                        SceneCatalog.PROTOTYPE,
-                        "system",
-                        "已根据需求说明在画布中生成第 1 版原型，可预览操作、用对话修改，或在画布上微调。",
-                        1);
             }
         } else if (SceneCatalog.VISUAL_DESIGN.equals(toKey)) {
             if (currentArtifact(requirement.getId(), SceneCatalog.VISUAL_DESIGN) == null) {
@@ -1685,22 +1700,40 @@ public class ArtifactFlowService {
         String specBody = notBlank(job.getSourceBody())
                 ? job.getSourceBody()
                 : currentBody(requirement, SceneCatalog.firstKey(requirement.getSceneKey()));
-        GeneratedText generated = generateForKey(
-                user,
-                requirement,
-                SceneCatalog.PROTOTYPE,
-                regeneratePrototypeHint(requirement, specBody),
-                null);
+        GeneratedText generated = generatePrototypeWithRetry(
+                user, requirement, regeneratePrototypeHint(requirement, specBody), null);
         if (!generated.ok()) {
             String reason = notBlank(generated.error()) ? generated.error() : "模型未能生成可用的原型图";
+            if (currentPrototypeUsable(requirement)) {
+                appendMessage(
+                        user,
+                        requirement,
+                        SceneCatalog.PROTOTYPE,
+                        "system",
+                        "未能根据需求说明重新生成：" + reason + "。已保留当前可用画布和已有版本，可稍后重试，或改用直接编辑。",
+                        currentVersionNo(requirement.getId(), SceneCatalog.PROTOTYPE));
+                failJob(job, reason);
+                return;
+            }
+            persistPrototypeFallback(user, requirement, reason);
+            Integer fallbackVersion = currentVersionNo(requirement.getId(), SceneCatalog.PROTOTYPE);
             appendMessage(
                     user,
                     requirement,
                     SceneCatalog.PROTOTYPE,
                     "system",
-                    "未能根据需求说明重新生成：" + reason + "。已保留当前画布和已有版本，可稍后重试，或改用直接编辑。",
-                    currentVersionNo(requirement.getId(), SceneCatalog.PROTOTYPE));
-            failJob(job, reason);
+                    "未能根据需求说明重新生成："
+                            + reason
+                            + "。当前画布不是可用界面，已整理一份可点击的本地草稿作为第"
+                            + (fallbackVersion == null ? "新" : String.valueOf(fallbackVersion))
+                            + "版，请在「可点击预览」中试玩。",
+                    fallbackVersion);
+            succeedJob(job);
+            recordAction(
+                    user,
+                    requireRequirement(requirement.getId()),
+                    "ARTIFACT_REGENERATE_FALLBACK",
+                    "重新生成原型图未通过模型校验，已写入可点击的本地草稿");
             return;
         }
         persistVersion(user, requirement, SceneCatalog.PROTOTYPE, generated.text(), "text/html", "MODEL", null);
@@ -2130,14 +2163,12 @@ public class ArtifactFlowService {
         if (currentArtifact(requirement.getId(), SceneCatalog.PROTOTYPE) != null) {
             return;
         }
-        GeneratedText generated = generateForKey(
-                user, requirement, SceneCatalog.PROTOTYPE, defaultGenerateHint(SceneCatalog.PROTOTYPE), specBody);
+        GeneratedText generated = generatePrototypeWithRetry(
+                user, requirement, defaultGenerateHint(SceneCatalog.PROTOTYPE), specBody);
         if (!generated.ok()) {
-            String fallback = PrototypeHtml.fallback(requirement, assetsFor(user, requirement), generated.error());
-            persistVersion(user, requirement, SceneCatalog.PROTOTYPE, fallback, "text/html", "FALLBACK", generated.error());
-            notices.add("模型未能生成原型图"
-                    + (notBlank(generated.error()) ? "：" + generated.error() : "")
-                    + "。已整理一份可点击的本地草稿，请审阅或继续修改。");
+            String reason = notBlank(generated.error()) ? generated.error() : "模型未能生成可用的原型图";
+            persistPrototypeFallback(user, requirement, reason);
+            notices.add("模型未能生成可用的原型图：" + reason + "。已整理一份可点击的本地草稿，请审阅或继续修改。");
             appendMessage(user, requirement, SceneCatalog.PROTOTYPE, "system", notices.get(notices.size() - 1), 1);
             return;
         }
@@ -2179,12 +2210,48 @@ public class ArtifactFlowService {
             if (!notBlank(html)) {
                 return GeneratedText.failed("模型没有返回可用的 HTML 原型");
             }
-            if (PrototypeHtml.shouldRejectAsNonUi(html)) {
+            if (PrototypeHtml.shouldRejectAsNonUi(html, requirement)) {
                 return GeneratedText.failed("模型返回的是说明文档或占位草稿，而不是可操作的界面");
             }
             return GeneratedText.ok(html);
         }
         return generated;
+    }
+
+    private GeneratedText generatePrototypeWithRetry(
+            AuthUser user, Requirement requirement, String instruction, String currentBody) {
+        GeneratedText first = generateForKey(user, requirement, SceneCatalog.PROTOTYPE, instruction, currentBody);
+        if (first.ok() || UpstreamCallErrors.isRateLimited(first.error())) {
+            return first;
+        }
+        if (isRejectedNonUi(first.error())) {
+            String retryHint = (instruction == null ? "" : instruction)
+                    + "\n上次输出已被拒绝，因为它不是可点击的真实界面。必须输出完整单文件 HTML，棋盘、列表、表单都要写成真实 DOM 格子或控件，"
+                    + "禁止 ...board...、省略号棋盘或只用文字描述界面。";
+            GeneratedText second = generateForKey(user, requirement, SceneCatalog.PROTOTYPE, retryHint, null);
+            if (second.ok()) {
+                return second;
+            }
+            if (UpstreamCallErrors.isRateLimited(second.error())) {
+                return second;
+            }
+        }
+        return first;
+    }
+
+    private static boolean isRejectedNonUi(String error) {
+        return error != null && (error.contains("说明文档") || error.contains("占位草稿") || error.contains("不是可操作的界面"));
+    }
+
+    private boolean currentPrototypeUsable(Requirement requirement) {
+        return PrototypeHtml.isUsable(currentPrototypeHtml(requirement.getId()), requirement);
+    }
+
+    private String persistPrototypeFallback(AuthUser user, Requirement requirement, String reason) {
+        String fallback = PrototypeHtml.fallback(
+                requirement, assetsFor(user, requirement), notBlank(reason) ? reason : "模型未能生成可用的原型图");
+        persistVersion(user, requirement, SceneCatalog.PROTOTYPE, fallback, "text/html", "FALLBACK", reason);
+        return fallback;
     }
 
     private String enrichInstruction(
