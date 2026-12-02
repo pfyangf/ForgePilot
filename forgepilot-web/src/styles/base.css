@@ -89,7 +89,38 @@ html:not(.light) {
   --fp-shadow-dialog: 0 20px 50px rgba(8, 24, 48, 0.40);
   --fp-shadow-primary-btn: 0 6px 16px rgba(59, 140, 255, 0.42);
 
-  --el-color-primary: #007AFF;
+  --fp-color-primary-hover: #5b8aff;
+  --fp-color-primary-btn: linear-gradient(180deg, #5b8aff, #3b6cf0);
+  --fp-color-on-primary: #ffffff;
+  --fp-color-card-bg: linear-gradient(180deg, rgba(27, 36, 56, 0.92), rgba(17, 24, 42, 0.94));
+  --fp-color-inset-bg: rgba(11, 16, 32, 0.55);
+  --fp-color-selected-bg: linear-gradient(180deg, rgba(76, 125, 255, 0.16), rgba(17, 24, 42, 0.9));
+  --fp-color-selected-border: rgba(76, 125, 255, 0.5);
+  --fp-color-current-card-bg: linear-gradient(180deg, rgba(76, 125, 255, 0.1), rgba(11, 16, 32, 0.6));
+  --fp-color-current-card-border: rgba(76, 125, 255, 0.45);
+  --fp-shadow-current-card: 0 0 0 1px rgba(76, 125, 255, 0.2), 0 10px 24px rgba(76, 125, 255, 0.12);
+  --fp-color-flow-canvas-border: rgba(76, 125, 255, 0.16);
+  --fp-color-flow-canvas-bg:
+    radial-gradient(520px 180px at 78% 28%, rgba(76, 125, 255, 0.16), transparent 70%),
+    linear-gradient(180deg, rgba(16, 24, 44, 0.9), rgba(11, 16, 32, 0.92)),
+    repeating-linear-gradient(0deg, transparent, transparent 23px, rgba(76, 125, 255, 0.06) 24px),
+    repeating-linear-gradient(90deg, transparent, transparent 23px, rgba(76, 125, 255, 0.06) 24px);
+  --fp-color-flow-edge-done: linear-gradient(90deg, #3ddc97, #3B8CFF);
+  --fp-color-flow-edge-current: linear-gradient(90deg, #3B8CFF, #2A4A73);
+  --fp-color-flow-orb-done: linear-gradient(180deg, #4ae8a6, #2bbd80);
+  --fp-color-flow-orb-done-ink: #062117;
+  --fp-color-flow-orb-current: linear-gradient(180deg, #6b94ff, #3b6cf0);
+  --fp-color-flow-orb-current-ink: #ffffff;
+  --fp-shadow-orb: 0 4px 10px rgba(0, 0, 0, 0.25);
+  --fp-color-current-glow: rgba(76, 125, 255, 0.28);
+  --fp-color-focus-ring: rgba(76, 125, 255, 0.35);
+  --fp-color-menu-hover: rgba(76, 125, 255, 0.16);
+  --fp-color-stat-hover-border: rgba(76, 125, 255, 0.4);
+  --fp-color-success-edge: rgba(61, 220, 151, 0.45);
+  --fp-shadow-artifact-bar: 0 -8px 24px rgba(8, 24, 48, 0.18);
+  --fp-shadow-drawer: -16px 0 40px rgba(59, 140, 255, 0.14), 0 20px 50px rgba(8, 24, 48, 0.40);
+
+  --el-color-primary: #3B8CFF;
   --el-color-primary-light-3: #4C9FFF;
   --el-color-primary-light-5: #2F6FCB;
   --el-color-primary-light-7: #1F4E8F;
@@ -185,13 +216,13 @@ html.light {
   --fp-color-danger-soft: rgba(217, 84, 92, 0.12);
   --fp-color-warning: #c98a12;
   --fp-color-warning-soft: rgba(201, 138, 18, 0.14);
-  --fp-color-sidebar: #eef2fb;
-  --fp-color-sidebar-start: #f7f8fd;
-  --fp-color-sidebar-text: #2c3548;
-  --fp-color-sidebar-muted: #6b7590;
-  --fp-color-sidebar-hover: rgba(59, 108, 240, 0.08);
-  --fp-color-sidebar-active: linear-gradient(90deg, rgba(76, 125, 255, 0.18), rgba(76, 125, 255, 0.06));
-  --fp-color-sidebar-border: rgba(15, 23, 42, 0.08);
+  --fp-color-sidebar: #F5F5F7;
+  --fp-color-sidebar-start: #FFFFFF;
+  --fp-color-sidebar-text: #1D1D1F;
+  --fp-color-sidebar-muted: #6E6E73;
+  --fp-color-sidebar-hover: rgba(0, 122, 255, 0.08);
+  --fp-color-sidebar-active: linear-gradient(90deg, rgba(0, 122, 255, 0.16), rgba(0, 122, 255, 0.05));
+  --fp-color-sidebar-border: #D2D2D7;
   --fp-color-editor: #f7f8fc;
   --fp-color-editor-text: #1a2336;
   --fp-color-link: #0071E3;
@@ -235,6 +266,35 @@ html.light {
   --fp-shadow-card: 0 8px 24px rgba(15, 23, 42, 0.06);
   --fp-shadow-dialog: 0 20px 50px rgba(15, 23, 42, 0.16);
   --fp-shadow-primary-btn: 0 6px 16px rgba(0, 122, 255, 0.28);
+
+  --fp-color-primary-hover: #0A84FF;
+  --fp-color-primary-btn: linear-gradient(180deg, #0A84FF, #007AFF);
+  --fp-color-on-primary: #ffffff;
+  --fp-color-card-bg: #FFFFFF;
+  --fp-color-inset-bg: #FAFAFC;
+  --fp-color-selected-bg: linear-gradient(180deg, rgba(0, 122, 255, 0.10), #FFFFFF);
+  --fp-color-selected-border: rgba(0, 122, 255, 0.40);
+  --fp-color-current-card-bg: linear-gradient(180deg, rgba(0, 122, 255, 0.08), #FFFFFF);
+  --fp-color-current-card-border: rgba(0, 122, 255, 0.35);
+  --fp-shadow-current-card: 0 0 0 1px rgba(0, 122, 255, 0.12), 0 8px 24px rgba(0, 122, 255, 0.10);
+  --fp-color-flow-canvas-border: #D2D2D7;
+  --fp-color-flow-canvas-bg:
+    radial-gradient(520px 180px at 78% 28%, rgba(0, 122, 255, 0.06), transparent 70%),
+    linear-gradient(180deg, #FFFFFF, #FAFAFC);
+  --fp-color-flow-edge-done: linear-gradient(90deg, #1aa36c, #007AFF);
+  --fp-color-flow-edge-current: linear-gradient(90deg, #007AFF, #D2D2D7);
+  --fp-color-flow-orb-done: linear-gradient(180deg, #34c759, #1aa36c);
+  --fp-color-flow-orb-done-ink: #ffffff;
+  --fp-color-flow-orb-current: linear-gradient(180deg, #0A84FF, #007AFF);
+  --fp-color-flow-orb-current-ink: #ffffff;
+  --fp-shadow-orb: 0 2px 8px rgba(15, 23, 42, 0.08);
+  --fp-color-current-glow: rgba(0, 122, 255, 0.20);
+  --fp-color-focus-ring: rgba(0, 122, 255, 0.35);
+  --fp-color-menu-hover: rgba(0, 122, 255, 0.10);
+  --fp-color-stat-hover-border: rgba(0, 122, 255, 0.35);
+  --fp-color-success-edge: rgba(26, 163, 108, 0.45);
+  --fp-shadow-artifact-bar: 0 -8px 24px rgba(15, 23, 42, 0.06);
+  --fp-shadow-drawer: -16px 0 40px rgba(0, 122, 255, 0.08), 0 20px 50px rgba(15, 23, 42, 0.16);
 
   --el-color-primary: #007AFF;
   --el-color-primary-light-3: #6b94ff;
@@ -505,25 +565,25 @@ a {
 .fp-status-tag.is-warning {
   background: var(--fp-color-warning-soft);
   color: var(--fp-color-warning);
-  border-color: rgba(245, 185, 66, 0.25);
+  border-color: color-mix(in srgb, var(--fp-color-warning) 25%, transparent);
 }
 
 .fp-status-tag.is-primary {
   background: var(--fp-color-primary-soft);
   color: var(--fp-color-code-req);
-  border-color: rgba(76, 125, 255, 0.25);
+  border-color: color-mix(in srgb, var(--fp-color-primary) 25%, transparent);
 }
 
 .fp-status-tag.is-success {
   background: var(--fp-color-success-soft);
   color: var(--fp-color-success);
-  border-color: rgba(61, 220, 151, 0.25);
+  border-color: color-mix(in srgb, var(--fp-color-success) 25%, transparent);
 }
 
 .fp-status-tag.is-danger {
   background: var(--fp-color-danger-soft);
   color: var(--fp-color-danger);
-  border-color: rgba(240, 113, 120, 0.25);
+  border-color: color-mix(in srgb, var(--fp-color-danger) 25%, transparent);
 }
 
 .fp-status-tag.is-muted {
@@ -633,13 +693,13 @@ a {
 
 .fp-stat-tile:hover,
 .fp-hero-stat:hover {
-  border-color: rgba(76, 125, 255, 0.4);
+  border-color: var(--fp-color-stat-hover-border);
 }
 
 .fp-stat-tile.is-selected,
 .fp-hero-stat.is-selected {
-  background: linear-gradient(180deg, rgba(76, 125, 255, 0.16), rgba(17, 24, 42, 0.9));
-  border-color: rgba(76, 125, 255, 0.5);
+  background: var(--fp-color-selected-bg);
+  border-color: var(--fp-color-selected-border);
 }
 
 .fp-stat-tile__label,
@@ -665,7 +725,7 @@ a {
 .fp-inbox {
   border: 1px solid var(--fp-color-border);
   border-radius: var(--fp-radius-lg);
-  background: linear-gradient(180deg, rgba(27, 36, 56, 0.92), rgba(17, 24, 42, 0.94));
+  background: var(--fp-color-card-bg);
   overflow: hidden;
 }
 
@@ -734,7 +794,7 @@ a {
   border: 1px solid var(--fp-color-border);
   border-radius: var(--fp-radius);
   padding: 10px 12px;
-  background: rgba(11, 16, 32, 0.55);
+  background: var(--fp-color-inset-bg);
 }
 
 .fp-docpack__head {
@@ -752,7 +812,7 @@ a {
 .fp-composer {
   border: 1px solid var(--fp-color-border);
   border-radius: var(--fp-radius);
-  background: rgba(11, 16, 32, 0.55);
+  background: var(--fp-color-inset-bg);
   padding: 12px 16px;
 }
 
@@ -765,7 +825,7 @@ a {
   border: 1px solid var(--fp-color-border);
   border-radius: var(--fp-radius-lg);
   box-shadow: var(--fp-shadow-card);
-  background: linear-gradient(180deg, rgba(27, 36, 56, 0.92), rgba(17, 24, 42, 0.94));
+  background: var(--fp-color-card-bg);
   backdrop-filter: blur(10px);
 }
 
@@ -958,12 +1018,8 @@ a {
   margin: 14px 14px 16px;
   padding: 18px 12px 10px;
   border-radius: 14px;
-  border: 1px solid rgba(76, 125, 255, 0.16);
-  background:
-    radial-gradient(520px 180px at 78% 28%, rgba(76, 125, 255, 0.16), transparent 70%),
-    linear-gradient(180deg, rgba(16, 24, 44, 0.9), rgba(11, 16, 32, 0.92)),
-    repeating-linear-gradient(0deg, transparent, transparent 23px, rgba(76, 125, 255, 0.06) 24px),
-    repeating-linear-gradient(90deg, transparent, transparent 23px, rgba(76, 125, 255, 0.06) 24px);
+  border: 1px solid var(--fp-color-flow-canvas-border);
+  background: var(--fp-color-flow-canvas-bg);
 }
 
 .fp-flow-groups {
@@ -1025,7 +1081,7 @@ a {
   background: var(--fp-color-flow-todo);
   border: 1.5px solid var(--fp-color-flow-todo-border);
   color: var(--fp-color-muted);
-  box-shadow: 0 4px 10px rgba(0, 0, 0, 0.25);
+  box-shadow: var(--fp-shadow-orb);
 }
 
 .fp-flow-node__orb svg {
@@ -1050,25 +1106,25 @@ a {
 }
 
 .fp-flow-edge.is-done {
-  background: linear-gradient(90deg, #3ddc97, #3B8CFF);
+  background: var(--fp-color-flow-edge-done);
 }
 
 .fp-flow-edge.is-current {
-  background: linear-gradient(90deg, #3B8CFF, #2A4A73);
+  background: var(--fp-color-flow-edge-current);
 }
 
 .fp-flow-node.is-done .fp-flow-node__orb {
-  background: linear-gradient(180deg, #4ae8a6, #2bbd80);
+  background: var(--fp-color-flow-orb-done);
   border-color: transparent;
-  color: #062117;
+  color: var(--fp-color-flow-orb-done-ink);
 }
 
 .fp-flow-node.is-done .fp-flow-node__name { color: var(--fp-color-text); }
 
 .fp-flow-node.is-current .fp-flow-node__orb {
-  background: linear-gradient(180deg, #6b94ff, #3b6cf0);
+  background: var(--fp-color-flow-orb-current);
   border-color: transparent;
-  color: #fff;
+  color: var(--fp-color-flow-orb-current-ink);
   box-shadow: var(--fp-shadow-current);
 }
 
@@ -1125,7 +1181,7 @@ a {
 .fp-mini-flow span.is-done { background: var(--fp-color-success); }
 .fp-mini-flow span.is-current {
   background: var(--fp-color-primary);
-  box-shadow: 0 0 0 3px rgba(76, 125, 255, 0.28);
+  box-shadow: 0 0 0 3px var(--fp-color-current-glow);
 }
 .fp-mini-flow span.is-loop { background: var(--fp-color-warning); }
 .fp-mini-flow i {
@@ -1135,7 +1191,7 @@ a {
   flex: 1;
   min-width: 8px;
 }
-.fp-mini-flow i.is-done { background: rgba(61, 220, 151, 0.45); }
+.fp-mini-flow i.is-done { background: var(--fp-color-success-edge); }
 
 .fp-mini-flow-labels {
   display: flex;
@@ -1155,17 +1211,21 @@ a {
   padding: 16px 16px 14px;
   border-radius: 14px;
   border: 1px solid var(--fp-color-border);
-  background: rgba(11, 16, 32, 0.55);
+  background: var(--fp-color-inset-bg);
   cursor: pointer;
   text-align: left;
   width: 100%;
   color: inherit;
 }
 
+.fp-pipe-card:hover {
+  border-color: var(--fp-color-stat-hover-border);
+}
+
 .fp-pipe-card.is-current {
-  border-color: rgba(76, 125, 255, 0.45);
-  box-shadow: 0 0 0 1px rgba(76, 125, 255, 0.2), 0 10px 24px rgba(76, 125, 255, 0.12);
-  background: linear-gradient(180deg, rgba(76, 125, 255, 0.1), rgba(11, 16, 32, 0.6));
+  border-color: var(--fp-color-current-card-border);
+  box-shadow: var(--fp-shadow-current-card);
+  background: var(--fp-color-current-card-bg);
 }
 
 .fp-pipe-card__top {
@@ -1208,7 +1268,7 @@ a {
   padding: 14px;
   border-radius: 12px;
   border: 1px solid var(--fp-color-border);
-  background: rgba(11, 16, 32, 0.55);
+  background: var(--fp-color-inset-bg);
 }
 
 .fp-bind-card__label {
@@ -1274,7 +1334,7 @@ a {
 /* Element Plus dark glass surfaces */
 .el-card {
   --el-card-bg-color: transparent;
-  background: linear-gradient(180deg, rgba(27, 36, 56, 0.92), rgba(17, 24, 42, 0.94)) !important;
+  background: var(--fp-color-card-bg) !important;
   border: 1px solid var(--fp-color-border) !important;
   border-radius: 16px !important;
   box-shadow: var(--fp-shadow-card);
@@ -1295,7 +1355,7 @@ a {
   --el-table-border-color: var(--fp-color-table-border);
   --el-table-text-color: var(--fp-color-text);
   --el-table-header-text-color: var(--fp-color-text-secondary);
-  --el-table-current-row-bg-color: rgba(76, 125, 255, 0.1);
+  --el-table-current-row-bg-color: var(--fp-color-menu-hover);
   background: transparent !important;
 }
 
@@ -1315,7 +1375,7 @@ a {
   background: var(--fp-color-overlay) !important;
   border: 1px solid var(--fp-color-border);
   border-radius: 16px !important;
-  box-shadow: 0 20px 50px rgba(0, 0, 0, 0.45);
+  box-shadow: var(--fp-shadow-dialog);
 }
 
 .el-dialog__title,
@@ -1336,7 +1396,7 @@ a {
   height: 100% !important;
   max-height: 100vh;
   border-left: 1px solid var(--fp-color-border);
-  box-shadow: -16px 0 40px rgba(59, 140, 255, 0.14), var(--fp-shadow-dialog);
+  box-shadow: var(--fp-shadow-drawer);
 }
 
 .fp-create-drawer .el-drawer__header {
@@ -1410,7 +1470,7 @@ a {
 .el-input__wrapper:hover,
 .el-select__wrapper:hover,
 .el-textarea__inner:hover {
-  box-shadow: 0 0 0 1px rgba(76, 125, 255, 0.35) inset !important;
+  box-shadow: 0 0 0 1px var(--fp-color-focus-ring) inset !important;
 }
 
 .el-input__inner,
@@ -1442,7 +1502,7 @@ a {
 .el-select-dropdown__item.is-hovering,
 .el-select-dropdown__item.hover,
 .el-dropdown-menu__item:not(.is-disabled):hover {
-  background: rgba(76, 125, 255, 0.16) !important;
+  background: var(--fp-color-menu-hover) !important;
   color: var(--fp-color-ink);
 }
 
@@ -1452,12 +1512,21 @@ a {
 }
 
 .el-button--primary {
-  --el-button-bg-color: var(--fp-color-primary-dark);
+  --el-button-bg-color: var(--fp-color-primary);
   --el-button-border-color: transparent;
-  --el-button-hover-bg-color: #5b8aff;
+  --el-button-hover-bg-color: var(--fp-color-primary-hover);
   --el-button-hover-border-color: transparent;
-  background-image: linear-gradient(180deg, #5b8aff, #3b6cf0);
+  background-color: var(--fp-color-primary);
+  background-image: var(--fp-color-primary-btn);
+  color: var(--fp-color-on-primary);
   box-shadow: var(--fp-shadow-primary-btn);
+}
+
+.el-button--primary:hover,
+.el-button--primary:focus {
+  background-color: var(--fp-color-primary-hover);
+  background-image: linear-gradient(180deg, var(--fp-color-primary-hover), var(--fp-color-primary-hover));
+  color: var(--fp-color-on-primary);
 }
 
 .el-button--primary.is-plain,
@@ -1494,9 +1563,10 @@ a {
 }
 
 .el-radio-button__original-radio:checked + .el-radio-button__inner {
-  background: linear-gradient(180deg, #5b8aff, #3b6cf0) !important;
+  background: var(--fp-color-primary-btn) !important;
+  background-color: var(--fp-color-primary) !important;
   border-color: transparent !important;
-  color: #fff !important;
+  color: var(--fp-color-on-primary) !important;
   box-shadow: none !important;
 }
 
@@ -1622,7 +1692,7 @@ a {
   border-top: 1px solid var(--fp-color-border);
   background: color-mix(in srgb, var(--fp-color-surface) 92%, transparent);
   backdrop-filter: blur(10px);
-  box-shadow: 0 -8px 24px rgba(8, 24, 48, 0.18);
+  box-shadow: var(--fp-shadow-artifact-bar);
   display: flex;
   flex-wrap: wrap;
   gap: 12px;
@@ -1804,7 +1874,7 @@ html.light .content {
   width: 100%;
   min-height: 520px;
   border: 0;
-  background: #fff;
+  background: var(--fp-color-surface);
 }
 .fp-proto__editor { padding: 10px; overflow: auto; }
 .fp-proto__messages { flex: 1 1 auto; overflow: auto; padding: 12px; display: flex; flex-direction: column; gap: 10px; }

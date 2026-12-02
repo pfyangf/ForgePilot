@@ -500,7 +500,7 @@ onMounted(async () => {
   width: 100%;
   text-align: left;
   border: 1px solid var(--fp-color-border);
-  background: rgba(11, 16, 32, 0.55);
+  background: var(--fp-color-inset-bg);
   border-radius: 8px;
   padding: 10px 12px;
   margin-bottom: 8px;
@@ -508,7 +508,7 @@ onMounted(async () => {
 }
 
 .doc-card:hover {
-  border-color: rgba(76, 125, 255, 0.45);
+  border-color: var(--fp-color-current-card-border);
 }
 
 .doc-card--active {
@@ -541,7 +541,7 @@ onMounted(async () => {
 
 .tag--blue {
   background: var(--fp-color-primary-soft);
-  color: #8fb0ff;
+  color: var(--fp-color-code-req);
 }
 
 .tag--green {
@@ -636,7 +636,7 @@ onMounted(async () => {
   outline: none;
   padding: 14px 16px;
   background: var(--fp-color-editor);
-  color: #e2e8f0;
+  color: var(--fp-color-editor-text);
   font-family: var(--fp-font-mono);
   font-size: 13px;
   line-height: 1.55;
@@ -646,7 +646,7 @@ onMounted(async () => {
 .md-preview {
   padding: 16px 18px;
   overflow: auto;
-  background: rgba(11, 16, 32, 0.55);
+  background: var(--fp-color-inset-bg);
 }
 
 .compose-card {

@@ -436,7 +436,7 @@ onMounted(() => {
   display: flex;
   gap: 12px;
   padding: 12px 0;
-  border-top: 1px solid rgba(255, 255, 255, 0.06);
+  border-top: 1px solid var(--fp-color-border);
 }
 .provider-item:first-of-type,
 .tool-item:first-of-type {
@@ -450,7 +450,7 @@ onMounted(() => {
   display: grid;
   place-items: center;
   background: var(--fp-color-primary-soft);
-  color: #8fb0ff;
+  color: var(--fp-color-primary);
   font-weight: 700;
   font-size: 12px;
   flex: none;
@@ -481,12 +481,12 @@ onMounted(() => {
   height: 24px;
   padding: 0 8px;
   border-radius: 999px;
-  background: #121a2c;
-  border: 1px solid rgba(255, 255, 255, 0.1);
+  background: var(--fp-color-chip-bg);
+  border: 1px solid var(--fp-color-chip-border);
   font-family: var(--fp-font-mono);
   font-size: 11px;
   line-height: 22px;
-  color: #d7deee;
+  color: var(--fp-color-chip-text);
 }
 .row-actions {
   margin-top: 6px;

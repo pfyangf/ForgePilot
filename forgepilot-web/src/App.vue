@@ -249,11 +249,11 @@ async function logout() {
   display: grid;
   place-items: center;
   flex: 0 0 auto;
-  background: linear-gradient(180deg, #5b8aff, #3b6cf0);
-  color: #fff;
+  background: var(--fp-color-primary-btn);
+  color: var(--fp-color-on-primary);
   font-size: 11px;
   font-weight: 700;
-  box-shadow: 0 6px 14px rgba(76, 125, 255, 0.35);
+  box-shadow: var(--fp-shadow-primary-btn);
 }
 
 .brand__text {
@@ -285,7 +285,7 @@ async function logout() {
 }
 
 .brand__toggle:hover {
-  background: rgba(148, 163, 184, 0.22);
+  background: var(--fp-color-sidebar-hover);
 }
 
 .menu {
@@ -335,7 +335,7 @@ async function logout() {
 :deep(.el-menu-item.is-active) {
   background: var(--fp-color-sidebar-active) !important;
   color: var(--fp-color-ink) !important;
-  box-shadow: inset 3px 0 0 #4c7dff;
+  box-shadow: inset 3px 0 0 var(--fp-color-primary);
 }
 
 :deep(.el-menu-item:hover) {
@@ -384,7 +384,7 @@ async function logout() {
   width: 32px;
   height: 32px;
   border-radius: 50%;
-  background: rgba(76, 125, 255, 0.35);
+  background: var(--fp-color-primary-soft);
   color: var(--fp-color-ink);
   display: grid;
   place-items: center;
