@@ -89,6 +89,61 @@ class GuidanceServiceTest {
     }
 
     @Test
+    void applicableConventionsFilterToGlobalAndCurrentNodeAndKeepProjectScope() {
+        GuidanceItem global = item("PLATFORM", null, null, "CONVENTION", "确认或编辑与正文边界", "须确认或编辑", true, true);
+        global.setId("g-global");
+        global.setEffectiveNode("GLOBAL");
+        GuidanceItem requirement = item("PLATFORM", null, null, "CONVENTION", "需求说明规约", "写清背景目标", true, true);
+        requirement.setId("g-req");
+        requirement.setEffectiveNode("REQUIREMENT");
+        GuidanceItem engineering = item("PLATFORM", null, null, "CONVENTION", "提交说明", "平台要求写明动机", true, true);
+        engineering.setId("g-commit");
+        engineering.setEffectiveNode("ENGINEERING");
+        GuidanceItem test = item("PLATFORM", null, null, "CONVENTION", "测试与回归", "覆盖验收标准", true, true);
+        test.setId("g-test");
+        test.setEffectiveNode("TEST");
+        GuidanceItem release = item("PLATFORM", null, null, "CONVENTION", "验收与发布", "须人工确认", true, true);
+        release.setId("g-release");
+        release.setEffectiveNode("RELEASE");
+        GuidanceItem demo = item("PROJECT", "t1", "p-demo", "CONVENTION", "乘法表交互", "结果区不要抖动", true, true);
+        demo.setId("g-demo");
+        demo.setEffectiveNode("DESIGN");
+        GuidanceItem payment = item("PROJECT", "t1", "p-pay", "CONVENTION", "模块边界", "web 不直接访问支付库", true, true);
+        payment.setId("g-pay");
+        payment.setEffectiveNode("ENGINEERING");
+        when(guidanceItemMapper.selectList(any(LambdaQueryWrapper.class)))
+                .thenReturn(List.of(global, requirement, engineering, test, release, demo, payment));
+
+        var requirementItems = service.applicableConventions("t1", "p-demo", "REQUIREMENT");
+        assertThat(requirementItems)
+                .extracting(GuidanceService.EffectiveItem::guidanceItemId)
+                .containsExactlyInAnyOrder("g-global", "g-req");
+        assertThat(requirementItems)
+                .extracting(GuidanceService.EffectiveItem::title)
+                .doesNotContain("提交说明", "测试与回归", "验收与发布", "乘法表交互", "模块边界");
+        assertThat(requirementItems)
+                .extracting(GuidanceService.EffectiveItem::body)
+                .doesNotContain("web 不直接访问支付库");
+
+        var designItems = service.applicableConventions("t1", "p-demo", "PROTOTYPE");
+        assertThat(designItems)
+                .extracting(GuidanceService.EffectiveItem::guidanceItemId)
+                .containsExactlyInAnyOrder("g-global", "g-demo");
+
+        var codingItems = service.applicableConventions("t1", "p-demo", "CODING_PR");
+        assertThat(codingItems)
+                .extracting(GuidanceService.EffectiveItem::guidanceItemId)
+                .containsExactlyInAnyOrder("g-global", "g-commit");
+        assertThat(codingItems).noneMatch(item -> "g-pay".equals(item.guidanceItemId()));
+
+        var paymentCoding = service.applicableConventions("t1", "p-pay", "CODING_PR");
+        assertThat(paymentCoding)
+                .extracting(GuidanceService.EffectiveItem::guidanceItemId)
+                .contains("g-pay", "g-global", "g-commit")
+                .doesNotContain("g-demo");
+    }
+
+    @Test
     void snapshotPersistsWithoutAgentSession() {
         when(guidanceItemMapper.selectList(any(LambdaQueryWrapper.class))).thenReturn(List.of(
                 item("TENANT", "t1", null, "CONVENTION", "提交说明", "公司要求带工单号", true, true)));

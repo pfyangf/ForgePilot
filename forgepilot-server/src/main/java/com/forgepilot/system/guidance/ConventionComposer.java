@@ -55,9 +55,20 @@ public final class ConventionComposer {
     }
 
     public record ConventionItem(
-            String scope, String title, String body, String kind, boolean enabled, boolean includeInAgent) {
+            String scope,
+            String title,
+            String body,
+            String kind,
+            boolean enabled,
+            boolean includeInAgent,
+            String effectiveNode) {
+        public ConventionItem(
+                String scope, String title, String body, String kind, boolean enabled, boolean includeInAgent) {
+            this(scope, title, body, kind, enabled, includeInAgent, "GLOBAL");
+        }
+
         public ConventionItem(String scope, String title, String body, boolean enabled, boolean includeInAgent) {
-            this(scope, title, body, "CONVENTION", enabled, includeInAgent);
+            this(scope, title, body, "CONVENTION", enabled, includeInAgent, "GLOBAL");
         }
     }
 }

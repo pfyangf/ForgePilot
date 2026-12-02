@@ -152,4 +152,45 @@ class CoreSchemaMigrationTest {
         assertThat(sql).contains("73100000-0000-4000-8000-000000000023");
         assertThat(sql).doesNotContain("73100000-0000-4000-8000-000000000024");
     }
+
+    @Test
+    void conventionEffectiveNodeMigrationAssignsNodesAndAggregatesSeedSafely() throws IOException {
+        String sql = new String(
+                new ClassPathResource("db/migration/V17__convention_effective_node.sql").getContentAsByteArray(),
+                StandardCharsets.UTF_8);
+        assertThat(sql).contains("add column if not exists effective_node");
+        assertThat(sql).contains("guidance_effective_node_ck");
+        assertThat(sql).contains("'GLOBAL'");
+        assertThat(sql).contains("'REQUIREMENT'");
+        assertThat(sql).contains("'DESIGN'");
+        assertThat(sql).contains("'ENGINEERING'");
+        assertThat(sql).contains("'TEST'");
+        assertThat(sql).contains("'RELEASE'");
+        assertThat(sql).contains("'73000000-0000-4000-8000-000000000001'::uuid");
+        assertThat(sql).contains("'73100000-0000-4000-8000-000000000001'::uuid");
+        assertThat(sql).contains("需求说明规约");
+        assertThat(sql).contains("关闭与重新打开需求");
+        assertThat(sql).contains("原型图与设计稿规约");
+        assertThat(sql).contains("设计文档规约");
+        assertThat(sql).contains("编码、Draft PR 与代码评审");
+        assertThat(sql).contains("测试与回归");
+        assertThat(sql).contains("验收与发布");
+        assertThat(sql).contains("确认或编辑与正文边界");
+        assertThat(sql).contains("密钥与令牌保护");
+        assertThat(sql).contains("g.title = s.old_title");
+        assertThat(sql).contains("g.body = s.old_body");
+        assertThat(sql).contains("not exists (select 1 from guidance_item g where g.id = s.id)");
+        assertThat(sql).contains("delete from guidance_item g");
+        assertThat(sql).contains("and g.title = r.old_title");
+        assertThat(sql).contains("and g.body = r.old_body");
+        assertThat(sql).doesNotContain("set body =");
+        assertThat(sql).doesNotContain("47.92.224.165");
+        // 原有 4 条只按 id 补研发节点，不改正文。
+        assertThat(sql).contains("effective_node = 'ENGINEERING'");
+        assertThat(sql).contains("73000000-0000-4000-8000-000000000004");
+        assertThat(sql).doesNotContain("平台要求写明动机");
+        assertThat(sql).doesNotContain("公司要求带工单号");
+        assertThat(sql).doesNotContain("web 不直接访问支付库");
+        assertThat(sql).doesNotContain("给人看的长文");
+    }
 }

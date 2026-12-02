@@ -153,7 +153,7 @@
       </div>
       <aside v-if="documentReferences.length" class="fp-doc-refs">
         <h2 class="fp-doc-refs__title">文档引用</h2>
-        <p class="fp-doc-refs__hint">适用的平台、公司和本项目规约。生成时会作为上下文，但不写入需求说明正文。</p>
+        <p class="fp-doc-refs__hint">仅展示全局和当前环节适用的平台、公司、本项目规约。生成时会作为上下文，但不写入正文。</p>
         <button
           v-for="item in documentReferences"
           :key="item.id || `${item.scope}-${item.title}`"
@@ -164,6 +164,7 @@
           <div class="fp-doc-ref__tags">
             <span class="fp-doc-ref__tag" :class="scopeTagClass(item.scope)">{{ referenceScopeLabel(item.scope) }}</span>
             <span class="fp-doc-ref__tag is-kind">{{ referenceKindLabel(item.kind) }}</span>
+            <span class="fp-doc-ref__tag is-kind">{{ effectiveNodeLabel(item.effectiveNode) }}</span>
           </div>
           <div class="fp-doc-ref__title">{{ item.title }}</div>
           <p v-if="referenceExcerpt(item.body)" class="fp-doc-ref__excerpt">{{ referenceExcerpt(item.body) }}</p>
@@ -236,6 +237,7 @@ import { apiFetch } from '@/api/http'
 import { confirmLabel, sceneName, type ArtifactKey } from '@/domain/artifacts'
 import { HELP } from '@/domain/help'
 import { closeDialogCopy, reopenDialogCopy } from '@/domain/requirementClose'
+import { effectiveNodeLabel } from '@/domain/effectiveNode'
 import {
   guidanceItemPath,
   referenceExcerpt,

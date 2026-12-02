@@ -10,6 +10,7 @@ import com.forgepilot.system.domain.ConventionCompositionItem;
 import com.forgepilot.system.domain.GuidanceItem;
 import com.forgepilot.system.guidance.ConventionComposer;
 import com.forgepilot.system.guidance.ConventionComposer.ConventionItem;
+import com.forgepilot.system.guidance.EffectiveNode;
 import com.forgepilot.system.persistence.ConventionCompositionItemMapper;
 import com.forgepilot.system.persistence.ConventionCompositionMapper;
 import com.forgepilot.system.persistence.GuidanceItemMapper;
@@ -122,8 +123,12 @@ public class GuidanceService {
     }
 
     public EffectiveConventions composeForProject(AuthUser user, String projectId) {
+        return composeForProject(user, projectId, null);
+    }
+
+    public EffectiveConventions composeForProject(AuthUser user, String projectId, String artifactKey) {
         Project project = projectAccess.requireProjectMember(user, projectId);
-        List<GuidanceItem> items = loadForComposition(project.getTenantId(), projectId);
+        List<GuidanceItem> items = filterByNode(loadForComposition(project.getTenantId(), projectId), artifactKey);
         List<ConventionItem> composed = ConventionComposer.forAgent(toComposerItems(items));
         return new EffectiveConventions(
                 projectId,
@@ -138,10 +143,19 @@ public class GuidanceService {
      * 不包含其他项目的项目层条目。
      */
     public List<EffectiveItem> applicableConventions(String tenantId, String projectId) {
+        return applicableConventions(tenantId, projectId, null);
+    }
+
+    /**
+     * 当前项目可写入指定产物草稿的规约：平台 + 本租户 + 本项目，且仅含全局与该产物所属生效节点。
+     * artifactKey 为空时不过滤节点，供管理端查看全部合成。
+     * 不包含其他项目的项目层条目。
+     */
+    public List<EffectiveItem> applicableConventions(String tenantId, String projectId, String artifactKey) {
         if (tenantId == null || tenantId.isBlank() || projectId == null || projectId.isBlank()) {
             return List.of();
         }
-        List<GuidanceItem> items = loadForComposition(tenantId, projectId);
+        List<GuidanceItem> items = filterByNode(loadForComposition(tenantId, projectId), artifactKey);
         return ConventionComposer.forDraft(toComposerItems(items)).stream()
                 .map(c -> toEffective(items, c))
                 .toList();
@@ -279,6 +293,13 @@ public class GuidanceService {
         return items.stream().filter(item -> inCompositionScope(item, tenantId, projectId)).toList();
     }
 
+    static List<GuidanceItem> filterByNode(List<GuidanceItem> items, String artifactKey) {
+        if (items == null || items.isEmpty()) {
+            return List.of();
+        }
+        return items.stream().filter(item -> EffectiveNode.appliesTo(item.getEffectiveNode(), artifactKey)).toList();
+    }
+
     static boolean inCompositionScope(GuidanceItem item, String tenantId, String projectId) {
         if (item == null || item.getScope() == null) {
             return false;
@@ -335,6 +356,7 @@ public class GuidanceService {
         item.setKind(kind);
         item.setTitle(request.title().trim());
         item.setCategory(blankToNull(request.category()));
+        item.setEffectiveNode(EffectiveNode.normalize(request.effectiveNode()));
         item.setBody(blankToNull(request.body()));
         item.setEnabled(request.enabled() == null || request.enabled());
         boolean include = request.includeInAgent() == null
@@ -368,17 +390,25 @@ public class GuidanceService {
                         i.getBody() == null ? "" : i.getBody(),
                         i.getKind(),
                         Boolean.TRUE.equals(i.getEnabled()),
-                        Boolean.TRUE.equals(i.getIncludeInAgent())))
+                        Boolean.TRUE.equals(i.getIncludeInAgent()),
+                        i.getEffectiveNode()))
                 .toList();
     }
 
     private EffectiveItem toEffective(List<GuidanceItem> items, ConventionItem composed) {
+        String id = findId(items, composed);
+        GuidanceItem source = items.stream()
+                .filter(i -> id != null && id.equals(i.getId()))
+                .findFirst()
+                .orElse(null);
+        String node = source != null ? source.getEffectiveNode() : composed.effectiveNode();
         return new EffectiveItem(
                 composed.scope(),
                 composed.title(),
                 composed.body(),
-                findId(items, composed),
-                composed.kind());
+                id,
+                composed.kind(),
+                EffectiveNode.normalizeLoose(node));
     }
 
     private String findId(List<GuidanceItem> items, ConventionItem composed) {
@@ -398,6 +428,7 @@ public class GuidanceService {
                 item.getKind(),
                 item.getTitle(),
                 item.getCategory(),
+                EffectiveNode.normalizeLoose(item.getEffectiveNode()),
                 item.getBody(),
                 Boolean.TRUE.equals(item.getEnabled()),
                 Boolean.TRUE.equals(item.getIncludeInAgent()),
@@ -442,9 +473,21 @@ public class GuidanceService {
             String kind,
             String title,
             String category,
+            String effectiveNode,
             String body,
             Boolean enabled,
             Boolean includeInAgent) {
+        public UpsertRequest(
+                String scope,
+                String projectId,
+                String kind,
+                String title,
+                String category,
+                String body,
+                Boolean enabled,
+                Boolean includeInAgent) {
+            this(scope, projectId, kind, title, category, null, body, enabled, includeInAgent);
+        }
     }
 
     public record GuidanceView(
@@ -455,15 +498,21 @@ public class GuidanceService {
             String kind,
             String title,
             String category,
+            String effectiveNode,
             String body,
             boolean enabled,
             boolean includeInAgent,
             String contentHash) {
     }
 
-    public record EffectiveItem(String scope, String title, String body, String guidanceItemId, String kind) {
+    public record EffectiveItem(
+            String scope, String title, String body, String guidanceItemId, String kind, String effectiveNode) {
+        public EffectiveItem(String scope, String title, String body, String guidanceItemId, String kind) {
+            this(scope, title, body, guidanceItemId, kind, null);
+        }
+
         public EffectiveItem(String scope, String title, String body, String guidanceItemId) {
-            this(scope, title, body, guidanceItemId, null);
+            this(scope, title, body, guidanceItemId, null, null);
         }
     }
 

@@ -19,6 +19,7 @@ public class GuidanceItem {
     private String kind;
     private String title;
     private String category;
+    private String effectiveNode;
     private String body;
     private String objectKey;
     private Boolean enabled;

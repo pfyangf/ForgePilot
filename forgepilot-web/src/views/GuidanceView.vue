@@ -48,20 +48,23 @@
           <span>文档</span>
           <span class="doc-list__count">{{ rows.length }}</span>
         </div>
-        <button
-          v-for="row in rows"
-          :key="row.id"
-          type="button"
-          class="doc-card"
-          :class="{ 'doc-card--active': selectedId === row.id && !isCreating }"
-          @click="selectDoc(row)"
-        >
-          <div class="doc-card__title">{{ row.title }}</div>
-          <div class="doc-card__tags">
-            <span class="tag" :class="scopeTagClass(row.scope)">{{ scopeLabel(row.scope) }}</span>
-            <span class="tag" :class="kindTagClass(row.kind)">{{ kindLabel(row.kind) }}</span>
-          </div>
-        </button>
+        <section v-for="group in groupedRows" :key="group.node" class="doc-group">
+          <h2 class="doc-group__title">{{ group.label }}</h2>
+          <button
+            v-for="row in group.items"
+            :key="row.id"
+            type="button"
+            class="doc-card"
+            :class="{ 'doc-card--active': selectedId === row.id && !isCreating }"
+            @click="selectDoc(row)"
+          >
+            <div class="doc-card__title">{{ row.title }}</div>
+            <div class="doc-card__tags">
+              <span class="tag" :class="scopeTagClass(row.scope)">{{ scopeLabel(row.scope) }}</span>
+              <span class="tag" :class="kindTagClass(row.kind)">{{ kindLabel(row.kind) }}</span>
+            </div>
+          </button>
+        </section>
         <div v-if="!rows.length" class="doc-list__empty">暂无文档</div>
       </aside>
 
@@ -103,6 +106,14 @@
                 <el-option label="规约" value="CONVENTION" />
                 <el-option label="文档" value="DOCUMENT" />
               </el-select>
+              <el-select v-model="draft.effectiveNode" class="meta-select meta-select--wide">
+                <el-option
+                  v-for="node in effectiveNodeOptions"
+                  :key="node.value"
+                  :label="node.label"
+                  :value="node.value"
+                />
+              </el-select>
             </div>
           </div>
 
@@ -122,8 +133,11 @@
     <el-card v-if="effective" class="compose-card">
       <template #header>项目合成结果（将注入 Agent 的规约）</template>
       <el-table :data="effective.items" empty-text="暂无合成结果">
-        <el-table-column prop="scope" label="生效层次" width="120" />
-        <el-table-column prop="title" label="标题" width="160" />
+        <el-table-column prop="scope" label="生效层次" width="100" />
+        <el-table-column label="生效节点" width="120">
+          <template #default="{ row }">{{ effectiveNodeLabel(row.effectiveNode) }}</template>
+        </el-table-column>
+        <el-table-column prop="title" label="标题" width="180" />
         <el-table-column prop="body" label="正文" />
       </el-table>
       <p v-if="lastSnapshotId" class="snapshot-tip">最近快照：{{ lastSnapshotId }}</p>
@@ -139,6 +153,13 @@ import { Upload } from '@element-plus/icons-vue'
 import DOMPurify from 'dompurify'
 import { marked } from 'marked'
 import { apiFetch } from '@/api/http'
+import {
+  EFFECTIVE_NODES,
+  effectiveNodeLabel,
+  groupGuidanceByEffectiveNode,
+  normalizeEffectiveNode,
+  type EffectiveNode,
+} from '@/domain/effectiveNode'
 
 interface GuidanceRow {
   id: string
@@ -147,6 +168,7 @@ interface GuidanceRow {
   title: string
   body: string
   includeInAgent: boolean
+  effectiveNode?: string | null
   projectId?: string | null
 }
 
@@ -166,13 +188,14 @@ const loading = ref(false)
 const saving = ref(false)
 const snapshotting = ref(false)
 const error = ref('')
-const effective = ref<{ items: Array<{ scope: string; title: string; body: string }> } | null>(null)
+const effective = ref<{ items: Array<{ scope: string; title: string; body: string; effectiveNode?: string }> } | null>(null)
 const lastSnapshotId = ref('')
 const fileInput = ref<HTMLInputElement | null>(null)
 const baseline = reactive({
   title: '',
   body: '',
   includeInAgent: true,
+  effectiveNode: 'GLOBAL' as EffectiveNode,
 })
 const draft = reactive({
   scope: 'TENANT',
@@ -181,18 +204,25 @@ const draft = reactive({
   title: '',
   body: '',
   includeInAgent: true,
+  effectiveNode: 'GLOBAL' as EffectiveNode,
 })
+const effectiveNodeOptions = EFFECTIVE_NODES.map((node) => ({
+  value: node,
+  label: node === 'GLOBAL' ? '全局（每个节点）' : effectiveNodeLabel(node),
+}))
 
 marked.setOptions({ gfm: true, breaks: true })
 
 const hasEditor = computed(() => isCreating.value || selectedId.value != null)
+const groupedRows = computed(() => groupGuidanceByEffectiveNode(rows.value))
 
 const dirty = computed(() => {
   if (!hasEditor.value) return false
   return (
     draft.title !== baseline.title ||
     draft.body !== baseline.body ||
-    draft.includeInAgent !== baseline.includeInAgent
+    draft.includeInAgent !== baseline.includeInAgent ||
+    draft.effectiveNode !== baseline.effectiveNode
   )
 })
 
@@ -232,6 +262,7 @@ function rememberBaseline() {
   baseline.title = draft.title
   baseline.body = draft.body
   baseline.includeInAgent = draft.includeInAgent
+  baseline.effectiveNode = draft.effectiveNode
 }
 
 function applyRow(row: GuidanceRow) {
@@ -241,6 +272,7 @@ function applyRow(row: GuidanceRow) {
   draft.title = row.title
   draft.body = row.body || ''
   draft.includeInAgent = row.includeInAgent
+  draft.effectiveNode = normalizeEffectiveNode(row.effectiveNode)
   rememberBaseline()
 }
 
@@ -271,6 +303,7 @@ async function startCreate() {
   draft.title = ''
   draft.body = ''
   draft.includeInAgent = true
+  draft.effectiveNode = 'GLOBAL'
   rememberBaseline()
 }
 
@@ -426,6 +459,7 @@ async function save() {
       title: draft.title.trim(),
       body: draft.body,
       includeInAgent: draft.includeInAgent,
+      effectiveNode: draft.effectiveNode,
       enabled: true,
     }
     if (isCreating.value) {
@@ -518,6 +552,18 @@ onMounted(async () => {
   color: var(--fp-color-text-secondary);
   font-size: 13px;
   font-weight: 500;
+}
+
+.doc-group {
+  margin-bottom: 14px;
+}
+
+.doc-group__title {
+  margin: 0 0 8px;
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  color: var(--fp-color-text-secondary);
 }
 
 .doc-list__empty {

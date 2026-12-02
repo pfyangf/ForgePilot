@@ -18,6 +18,7 @@ import com.forgepilot.project.persistence.ReviewMapper;
 import com.forgepilot.project.service.ProjectAccess;
 import com.forgepilot.system.auth.AuthUser;
 import com.forgepilot.system.port.ModelProviderPort;
+import com.forgepilot.system.guidance.EffectiveNode;
 import com.forgepilot.system.service.GuidanceService.EffectiveItem;
 import com.forgepilot.system.port.ModelProviderPort.PlatformModelRequest;
 import com.forgepilot.system.web.GenerateDraftRequest;
@@ -264,8 +265,8 @@ public class AiDraftService {
         if (project == null || guidanceService == null) {
             return;
         }
-        List<EffectiveItem> items =
-                guidanceService.applicableConventions(project.getTenantId(), project.getId());
+        List<EffectiveItem> items = guidanceService.applicableConventions(
+                project.getTenantId(), project.getId(), EffectiveNode.ofDraftScene(scene));
         if (items == null || items.isEmpty()) {
             return;
         }

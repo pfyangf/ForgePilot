@@ -4,6 +4,7 @@ export interface DocumentReference {
   kind?: string | null
   title: string
   body?: string | null
+  effectiveNode?: string | null
 }
 
 export function referenceScopeLabel(scope: string): string {

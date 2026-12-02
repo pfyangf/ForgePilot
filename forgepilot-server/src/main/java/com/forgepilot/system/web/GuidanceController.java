@@ -71,11 +71,13 @@ public class GuidanceController {
             @NotBlank String kind,
             @NotBlank @Size(max = 256) String title,
             @Size(max = 64) String category,
+            @Size(max = 32) String effectiveNode,
             @Size(max = 100000) String body,
             Boolean enabled,
             Boolean includeInAgent) {
         UpsertRequest toUpsert() {
-            return new UpsertRequest(scope, projectId, kind, title, category, body, enabled, includeInAgent);
+            return new UpsertRequest(
+                    scope, projectId, kind, title, category, effectiveNode, body, enabled, includeInAgent);
         }
     }
 }

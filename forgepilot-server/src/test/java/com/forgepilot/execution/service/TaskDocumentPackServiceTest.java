@@ -82,7 +82,7 @@ class TaskDocumentPackServiceTest {
         when(documentMapper.selectList(any(LambdaQueryWrapper.class))).thenReturn(List.of(design()));
         when(reviewMapper.selectList(any(LambdaQueryWrapper.class)))
                 .thenReturn(List.of(review("REQUIREMENT", "APPROVED", "需求可以通过"), review("DESIGN_DOCUMENT", "APPROVED", "设计可以通过")));
-        when(guidanceService.composeForProject(any(), eq("p1")))
+        when(guidanceService.composeForProject(any(), eq("p1"), any()))
                 .thenReturn(new EffectiveConventions(
                         "p1",
                         "t1",
@@ -147,7 +147,7 @@ class TaskDocumentPackServiceTest {
         when(documentMapper.selectOne(any(LambdaQueryWrapper.class))).thenReturn(design());
         when(documentMapper.selectList(any(LambdaQueryWrapper.class))).thenReturn(List.of());
         when(reviewMapper.selectList(any(LambdaQueryWrapper.class))).thenReturn(List.of());
-        when(guidanceService.composeForProject(any(), eq("p1")))
+        when(guidanceService.composeForProject(any(), eq("p1"), any()))
                 .thenReturn(new EffectiveConventions("p1", "t1", List.of()));
 
         DocumentPack live = service.assemble(user(), task);

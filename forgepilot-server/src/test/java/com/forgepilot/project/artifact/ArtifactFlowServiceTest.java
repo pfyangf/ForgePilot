@@ -124,10 +124,40 @@ class ArtifactFlowServiceTest {
         when(requirementService.requireVisible(eq(user), eq(REQ))).thenReturn(requirement);
         when(requirementMapper.selectById(REQ)).thenAnswer(inv -> requirement);
         when(projectAccess.requireProjectMember(eq(user), eq(PROJECT))).thenReturn(project);
-        when(guidanceService.applicableConventions("t1", PROJECT))
-                .thenReturn(List.of(
-                        new EffectiveItem("PLATFORM", "提交说明", "平台要求写明动机", "g1"),
-                        new EffectiveItem("TENANT", "提交说明", "公司要求带工单号", "g2")));
+        when(guidanceService.applicableConventions(eq("t1"), eq(PROJECT), any()))
+                .thenAnswer(inv -> {
+                    String key = inv.getArgument(2);
+                    if ("REQUIREMENT".equals(key) || "DEFECT".equals(key) || key == null) {
+                        return List.of(
+                                new EffectiveItem(
+                                        "PLATFORM",
+                                        "需求说明规约",
+                                        "应写清背景与目标",
+                                        "g-req",
+                                        "CONVENTION",
+                                        "REQUIREMENT"),
+                                new EffectiveItem(
+                                        "PLATFORM",
+                                        "确认或编辑与正文边界",
+                                        "须确认或编辑后再进入下一环节",
+                                        "g-global",
+                                        "CONVENTION",
+                                        "GLOBAL"));
+                    }
+                    if ("CODING_PR".equals(key) || "FIX_PR".equals(key)) {
+                        return List.of(
+                                new EffectiveItem("PLATFORM", "提交说明", "平台要求写明动机", "g1", "CONVENTION", "ENGINEERING"),
+                                new EffectiveItem("TENANT", "提交说明", "公司要求带工单号", "g2", "CONVENTION", "ENGINEERING"));
+                    }
+                    return List.of(
+                            new EffectiveItem(
+                                    "PLATFORM",
+                                    "确认或编辑与正文边界",
+                                    "须确认或编辑后再进入下一环节",
+                                    "g-global",
+                                    "CONVENTION",
+                                    "GLOBAL"));
+                });
         when(sceneConfigService.requireEnabled(eq(project), any())).thenReturn(scene());
         when(requirementService.get(eq(user), eq(REQ))).thenAnswer(inv -> detail());
         when(lifecycleService.bundle(REQ)).thenReturn(bundle());
@@ -232,19 +262,25 @@ class ArtifactFlowServiceTest {
     @Test
     void boardExposesScopedDocumentReferencesWithoutInliningConventionBodies() {
         var board = service.board(user, REQ);
+        assertThat(board.currentArtifactKey()).isEqualTo("REQUIREMENT");
         assertThat(board.documentReferences())
                 .extracting(ArtifactFlowService.DocumentReference::id)
-                .containsExactly("g1", "g2");
+                .containsExactly("g-req", "g-global");
         assertThat(board.documentReferences())
                 .extracting(ArtifactFlowService.DocumentReference::scope, ArtifactFlowService.DocumentReference::title)
                 .containsExactly(
-                        org.assertj.core.groups.Tuple.tuple("PLATFORM", "提交说明"),
-                        org.assertj.core.groups.Tuple.tuple("TENANT", "提交说明"));
+                        org.assertj.core.groups.Tuple.tuple("PLATFORM", "需求说明规约"),
+                        org.assertj.core.groups.Tuple.tuple("PLATFORM", "确认或编辑与正文边界"));
+        assertThat(board.documentReferences())
+                .extracting(ArtifactFlowService.DocumentReference::effectiveNode)
+                .containsExactly("REQUIREMENT", "GLOBAL");
         assertThat(board.documentReferences())
                 .extracting(ArtifactFlowService.DocumentReference::body)
-                .containsExactly("平台要求写明动机", "公司要求带工单号");
+                .containsExactly("应写清背景与目标", "须确认或编辑后再进入下一环节");
         assertThat(board.documentReferences())
+                .noneMatch(item -> "提交说明".equals(item.title()))
                 .noneMatch(item -> item.body() != null && item.body().contains("支付库"));
+        org.mockito.Mockito.verify(guidanceService).applicableConventions("t1", PROJECT, "REQUIREMENT");
     }
 
     @Test

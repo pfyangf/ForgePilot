@@ -204,7 +204,7 @@ public class ArtifactFlowService {
                 body = fallbackVisualDesign(
                         requirement,
                         currentPrototypeHtml(requirement.getId()),
-                        conventionsFor(user, requirement),
+                        conventionsFor(user, requirement, key),
                         reason);
                 persistVersion(user, requirement, key, body, "text/markdown", "FALLBACK", reason);
                 persisted = true;
@@ -259,11 +259,11 @@ public class ArtifactFlowService {
                     String fallback = fallbackVisualDesign(
                             requirement,
                             currentPrototypeHtml(requirement.getId()),
-                            conventionsFor(user, requirement),
+                            conventionsFor(user, requirement, key),
                             generated.error());
                     persistVersion(user, requirement, key, fallback, "text/markdown", "FALLBACK", generated.error());
                 } else if (SceneCatalog.DESIGN.equals(key)) {
-                    String fallback = fallbackDesign(requirement, currentBody, conventionsFor(user, requirement), generated.error());
+                    String fallback = fallbackDesign(requirement, currentBody, conventionsFor(user, requirement, key), generated.error());
                     persistGenerated(user, requirement, key, fallback, generated.error());
                 } else {
                     persistGenerated(user, requirement, key, fallbackSpec(requirement), generated.error());
@@ -619,7 +619,7 @@ public class ArtifactFlowService {
                 codingSummary(tasks, highlightTaskId),
                 testSummary(tasks, requirement.getId()),
                 bindingGaps,
-                documentReferencesFor(project),
+                documentReferencesFor(project, currentKey),
                 notices == null ? List.of() : List.copyOf(notices),
                 closeAction(requirement, tasks));
     }
@@ -661,13 +661,13 @@ public class ArtifactFlowService {
                 hint);
     }
 
-    private List<DocumentReference> documentReferencesFor(Project project) {
+    private List<DocumentReference> documentReferencesFor(Project project, String artifactKey) {
         if (project == null || guidanceService == null) {
             return List.of();
         }
         try {
             List<EffectiveItem> items =
-                    guidanceService.applicableConventions(project.getTenantId(), project.getId());
+                    guidanceService.applicableConventions(project.getTenantId(), project.getId(), artifactKey);
             if (items == null || items.isEmpty()) {
                 return List.of();
             }
@@ -677,7 +677,8 @@ public class ArtifactFlowService {
                             item.scope(),
                             item.kind(),
                             item.title(),
-                            item.body()))
+                            item.body(),
+                            item.effectiveNode()))
                     .toList();
         } catch (RuntimeException ex) {
             log.warn("加载文档引用失败 project={}: {}", project.getId(), messageOf(ex));
@@ -806,7 +807,7 @@ public class ArtifactFlowService {
                 user, requirement, SceneCatalog.DESIGN, defaultGenerateHint(SceneCatalog.DESIGN), specBody);
         String body;
         if (!generated.ok()) {
-            body = fallbackDesign(requirement, specBody, conventionsFor(user, requirement), generated.error());
+            body = fallbackDesign(requirement, specBody, conventionsFor(user, requirement, SceneCatalog.DESIGN), generated.error());
             notices.add("模型未能生成设计文档"
                     + (notBlank(generated.error()) ? "：" + generated.error() : "")
                     + "。已根据需求说明和适用规约整理一版本地草稿，可直接改或确认。");
@@ -964,11 +965,11 @@ public class ArtifactFlowService {
         }
     }
 
-    private List<EffectiveItem> conventionsFor(AuthUser user, Requirement requirement) {
+    private List<EffectiveItem> conventionsFor(AuthUser user, Requirement requirement, String artifactKey) {
         try {
             Project project = projectAccess.requireProjectMember(user, requirement.getProjectId());
             List<EffectiveItem> items =
-                    guidanceService.applicableConventions(project.getTenantId(), project.getId());
+                    guidanceService.applicableConventions(project.getTenantId(), project.getId(), artifactKey);
             return items == null ? List.of() : items;
         } catch (RuntimeException ex) {
             log.warn("加载适用规约失败 requirement={}: {}", requirement.getId(), messageOf(ex));
@@ -1397,7 +1398,7 @@ public class ArtifactFlowService {
                 defaultGenerateHint(SceneCatalog.VISUAL_DESIGN),
                 prototype);
         if (!generated.ok()) {
-            String fallback = fallbackVisualDesign(requirement, prototype, conventionsFor(user, requirement), generated.error());
+            String fallback = fallbackVisualDesign(requirement, prototype, conventionsFor(user, requirement, SceneCatalog.VISUAL_DESIGN), generated.error());
             persistVersion(user, requirement, SceneCatalog.VISUAL_DESIGN, fallback, "text/markdown", "FALLBACK", generated.error());
             notices.add("模型未能生成设计稿"
                     + (notBlank(generated.error()) ? "：" + generated.error() : "")
@@ -1859,7 +1860,11 @@ public class ArtifactFlowService {
             int runningTaskCount,
             String hint) {}
 
-    public record DocumentReference(String id, String scope, String kind, String title, String body) {}
+    public record DocumentReference(String id, String scope, String kind, String title, String body, String effectiveNode) {
+        public DocumentReference(String id, String scope, String kind, String title, String body) {
+            this(id, scope, kind, title, body, null);
+        }
+    }
 
     public record ArtifactGroupView(String name, List<ArtifactItemView> artifacts) {}
 

@@ -19,6 +19,7 @@ import com.forgepilot.project.persistence.RequirementMapper;
 import com.forgepilot.project.persistence.ReviewMapper;
 import com.forgepilot.project.service.ProjectAccess;
 import com.forgepilot.system.auth.AuthUser;
+import com.forgepilot.system.guidance.EffectiveNode;
 import com.forgepilot.system.service.GuidanceService;
 import com.forgepilot.system.service.GuidanceService.EffectiveItem;
 import java.nio.charset.StandardCharsets;
@@ -156,7 +157,7 @@ public class TaskDocumentPackService {
                 null));
         List<EffectiveItem> conventions = List.of();
         try {
-            conventions = guidanceService.composeForProject(user, task.getProjectId()).items();
+            conventions = guidanceService.composeForProject(user, task.getProjectId(), EffectiveNode.ofTaskType(task.getTaskType())).items();
         } catch (RuntimeException ignored) {
             // 项目规约不可用时仍返回任务相关文档
         }
