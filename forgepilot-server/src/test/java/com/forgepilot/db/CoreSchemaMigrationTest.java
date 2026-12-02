@@ -206,6 +206,7 @@ class CoreSchemaMigrationTest {
         assertThat(sql).contains("'PENDING', 'RUNNING', 'SUCCEEDED', 'FAILED'");
         assertThat(sql).contains("uk_artifact_generation_job_active");
         assertThat(sql).contains("error_message");
-        assertThat(sql).doesNotContain("47.92.224.165");
+        assertThat(sql).doesNotContain("preferIPv4Stack");
+        assertThat(sql).doesNotMatch("(?s).*\\b(?:\\d{1,3}\\.){3}\\d{1,3}\\b.*");
     }
 }
