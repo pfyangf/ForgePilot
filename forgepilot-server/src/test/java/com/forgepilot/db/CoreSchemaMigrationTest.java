@@ -122,4 +122,32 @@ class CoreSchemaMigrationTest {
         assertThat(sql).contains("closed_by");
         assertThat(sql).contains("closed_at");
     }
+
+    @Test
+    void foundationConventionSeedIsIdempotentAndPlatformScoped() throws IOException {
+        String sql = new String(
+                new ClassPathResource("db/migration/V16__foundation_conventions.sql").getContentAsByteArray(),
+                StandardCharsets.UTF_8);
+        assertThat(sql).contains("insert into guidance_item");
+        assertThat(sql).contains("on conflict (id) do nothing");
+        assertThat(sql).doesNotContain("delete from guidance_item");
+        assertThat(sql).doesNotContain("73000000-0000-4000-8000-000000000001");
+        assertThat(sql).doesNotContain("30000000-0000-4000-8000-000000000001");
+        assertThat(sql).doesNotContain("'PROJECT'");
+        assertThat(sql).doesNotContain("'TENANT'");
+        assertThat(sql).contains("'PLATFORM'");
+        assertThat(sql).contains("需求说明应写清背景、目标、范围与验收标准");
+        assertThat(sql).contains("需求说明只写本需求本身");
+        assertThat(sql).contains("原型图须为可预览的 HTML 页面");
+        assertThat(sql).contains("确认原型图不会直接开工");
+        assertThat(sql).contains("设计文档须包含规定章节与可验证验收标准");
+        assertThat(sql).contains("推送后须创建 Draft PR");
+        assertThat(sql).contains("不得自动合并或合并受保护分支");
+        assertThat(sql).contains("测试须覆盖验收标准与回归路径");
+        assertThat(sql).contains("发布须人工确认目标分支");
+        assertThat(sql).contains("不得把生成指令写入正文");
+        assertThat(sql).contains("73100000-0000-4000-8000-000000000001");
+        assertThat(sql).contains("73100000-0000-4000-8000-000000000023");
+        assertThat(sql).doesNotContain("73100000-0000-4000-8000-000000000024");
+    }
 }
