@@ -208,6 +208,16 @@ class PmoPlannerTest {
         return drafts.get(0);
     }
 
+    @Test
+    void closedRequirementHasNoProposals() {
+        List<PmoCandidate> planned = PmoPlanner.plan(snapshot(
+                "已关闭",
+                READY,
+                List.of(task("t1", "IMPLEMENT", "WAITING_APPROVAL", null)),
+                List.of()));
+        assertThat(planned).isEmpty();
+    }
+
     private static List<String> createTypes(List<PmoCandidate> planned) {
         return planned.stream()
                 .filter(PmoCandidate::confirmCreatesTask)

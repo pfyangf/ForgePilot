@@ -1,4 +1,4 @@
-export type RequirementStatus = '待分析' | '待需求评审' | '设计中' | '待设计评审' | '待开发' | '开发中' | '测试中' | '待验收' | '已完成' | '已取消' | '已发布'
+export type RequirementStatus = '待分析' | '待需求评审' | '设计中' | '待设计评审' | '待开发' | '开发中' | '测试中' | '待验收' | '已完成' | '已关闭' | '已取消' | '已发布'
 
 export type TaskStatus =
   | 'PENDING'

@@ -48,5 +48,6 @@ describe('artifact confirm model', () => {
     expect(confirmLabel('PROTOTYPE')).toContain('进入设计稿')
     expect(confirmLabel('DESIGN')).toContain('开始编码')
     expect(artifactBoardTitle('已完成')).toContain('目标分支')
+    expect(artifactBoardTitle('已关闭')).toContain('已关闭')
   })
 })

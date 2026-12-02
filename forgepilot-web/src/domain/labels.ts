@@ -21,7 +21,7 @@ export function statusTone(status: string): StatusTone {
   }
   if (['测试中', '开发中', 'RUNNING', 'VERIFYING', 'IN_FIX'].includes(status)) return 'primary'
   if (['已完成', '已发布', 'COMPLETED', 'CLOSED', 'VERIFIED', 'FIXED'].includes(status)) return 'success'
-  if (['FAILED', '已取消', 'CANCELLED', 'REJECTED', 'OPEN'].includes(status)) {
+  if (['FAILED', '已关闭', '已取消', 'CANCELLED', 'REJECTED', 'OPEN'].includes(status)) {
     return status === 'OPEN' ? 'warning' : 'danger'
   }
   return 'muted'

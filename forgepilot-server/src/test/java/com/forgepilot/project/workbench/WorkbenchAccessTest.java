@@ -28,5 +28,6 @@ class WorkbenchAccessTest {
         assertThat(WorkbenchAccess.isRequirementWaitingOnMe("待验收")).isTrue();
         assertThat(WorkbenchAccess.isRequirementWaitingOnMe("开发中")).isFalse();
         assertThat(WorkbenchAccess.isRequirementWaitingOnMe("已发布")).isFalse();
+        assertThat(WorkbenchAccess.isRequirementWaitingOnMe("已关闭")).isFalse();
     }
 }

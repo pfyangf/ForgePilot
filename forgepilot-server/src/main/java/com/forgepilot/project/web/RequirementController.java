@@ -9,6 +9,7 @@ import com.forgepilot.project.artifact.ArtifactFlowService;
 import com.forgepilot.project.artifact.ArtifactFlowService.ArtifactActionResult;
 import com.forgepilot.project.artifact.ArtifactFlowService.ArtifactBoardView;
 import com.forgepilot.project.lifecycle.RequirementLifecycleService;
+import com.forgepilot.project.lifecycle.RequirementLifecycleService.RequirementCloseView;
 import com.forgepilot.project.lifecycle.RequirementLifecycleService.DefectView;
 import com.forgepilot.project.lifecycle.RequirementLifecycleService.DocumentView;
 import com.forgepilot.project.lifecycle.RequirementLifecycleService.RequirementViewStatus;
@@ -181,6 +182,20 @@ public class RequirementController {
             @PathVariable String documentId,
             @Valid @RequestBody ReviewDecisionRequest request) {
         return lifecycleService.reviewDesignDocument(AuthContext.require(), requirementId, request);
+    }
+
+    @PostMapping("/{requirementId}/close")
+    public RequirementCloseView close(
+            @PathVariable String requirementId, @RequestBody(required = false) @Valid CloseRequirementRequest request) {
+        return lifecycleService.close(
+                AuthContext.require(),
+                requirementId,
+                request == null ? new CloseRequirementRequest(null) : request);
+    }
+
+    @PostMapping("/{requirementId}/reopen")
+    public RequirementViewStatus reopen(@PathVariable String requirementId) {
+        return lifecycleService.reopen(AuthContext.require(), requirementId);
     }
 
     @PostMapping("/{requirementId}/status")

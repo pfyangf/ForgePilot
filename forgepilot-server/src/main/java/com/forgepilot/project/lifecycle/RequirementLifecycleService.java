@@ -39,7 +39,10 @@ import com.forgepilot.project.web.CreateReleaseRequest;
 import com.forgepilot.project.web.DefectActionRequest;
 import com.forgepilot.project.web.ReviewDecisionRequest;
 import com.forgepilot.project.web.SaveDocumentRequest;
+import com.forgepilot.project.web.CloseRequirementRequest;
 import com.forgepilot.project.web.UpdateRequirementStatusRequest;
+import com.forgepilot.project.lifecycle.RequirementTaskCancellation.TaskCancelAttempt;
+import org.springframework.context.annotation.Lazy;
 import com.forgepilot.system.activity.ActivityLogRecorder;
 import com.forgepilot.system.auth.AuthUser;
 import java.time.Instant;
@@ -72,6 +75,7 @@ public class RequirementLifecycleService {
     private final RepositoryBranchService repositoryBranchService;
     private final ProjectAccess projectAccess;
     private final ActivityLogRecorder activityLogRecorder;
+    private final RequirementTaskCancellation taskCancellation;
 
     public RequirementLifecycleService(
             RequirementMapper requirementMapper,
@@ -89,7 +93,8 @@ public class RequirementLifecycleService {
             GitHostingPort gitHostingPort,
             RepositoryBranchService repositoryBranchService,
             ProjectAccess projectAccess,
-            ActivityLogRecorder activityLogRecorder) {
+            ActivityLogRecorder activityLogRecorder,
+            @Lazy RequirementTaskCancellation taskCancellation) {
         this.requirementMapper = requirementMapper;
         this.analysisDraftMapper = analysisDraftMapper;
         this.projectMapper = projectMapper;
@@ -106,6 +111,7 @@ public class RequirementLifecycleService {
         this.repositoryBranchService = repositoryBranchService;
         this.projectAccess = projectAccess;
         this.activityLogRecorder = activityLogRecorder;
+        this.taskCancellation = taskCancellation;
     }
 
     public LifecycleBundle bundle(String requirementId) {
@@ -161,9 +167,9 @@ public class RequirementLifecycleService {
     @Transactional
     public DocumentView saveDesignDocument(AuthUser user, String requirementId, SaveDocumentRequest request) {
         Requirement requirement = requireMemberRequirement(user, requirementId);
-        if ("已取消".equals(requirement.getStatus())
+        if (RequirementStatusMachine.isClosed(requirement.getStatus())
                 || "已完成".equals(requirement.getStatus())
-                || "已发布".equals(requirement.getStatus())) {
+                || RequirementStatusMachine.isReleased(requirement.getStatus())) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "当前需求状态不能再修改设计文档");
         }
         if (!"待需求评审".equals(requirement.getStatus())
@@ -286,11 +292,118 @@ public class RequirementLifecycleService {
     }
 
     @Transactional
+    public RequirementCloseView close(AuthUser user, String requirementId, CloseRequirementRequest request) {
+        Requirement requirement = requireMemberRequirement(user, requirementId);
+        if (RequirementStatusMachine.isReleased(requirement.getStatus())) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "已发布的需求不能关闭，关闭不会撤回发布");
+        }
+        if (RequirementStatusMachine.isClosed(requirement.getStatus())) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "这条需求已经关闭");
+        }
+        if (!RequirementStatusMachine.canClose(requirement.getStatus())) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "当前需求状态不能关闭");
+        }
+        String from = requirement.getStatus();
+        String reason = request == null ? "" : nullToEmpty(request.reason());
+        requirement.setClosedFromStatus(from);
+        requirement.setClosedReason(reason.isBlank() ? null : reason.trim());
+        requirement.setClosedBy(user.userId());
+        requirement.setClosedAt(Instant.now());
+        requirement.setStatus("已关闭");
+        requirement.setStatusLocked(true);
+        requirementMapper.updateById(requirement);
+
+        List<TaskCancelAttempt> attempts = taskCancellation == null
+                ? List.of()
+                : taskCancellation.cancelNonTerminal(
+                        user, requirementId, reason.isBlank() ? "关闭需求时取消未结束任务" : "关闭需求：" + reason.trim());
+        List<TaskCancelAttempt> cancelled =
+                attempts.stream().filter(TaskCancelAttempt::cancelled).toList();
+        List<TaskCancelAttempt> uncancelled =
+                attempts.stream().filter(item -> !item.cancelled()).toList();
+        String message = uncancelled.isEmpty()
+                ? "需求已关闭"
+                : "需求已关闭。有 "
+                        + uncancelled.size()
+                        + " 个编码任务未能取消，但关闭后不会再自动推进或自动合并。";
+        record(
+                user,
+                "REQUIREMENT_CLOSE",
+                "REQUIREMENT",
+                requirementId,
+                requirement,
+                "关闭需求：" + requirement.getTitle(),
+                Map.of(
+                        "fromStatus",
+                        from,
+                        "toStatus",
+                        "已关闭",
+                        "reason",
+                        reason,
+                        "cancelledTaskCount",
+                        cancelled.size(),
+                        "uncancelledTaskCount",
+                        uncancelled.size()));
+        return new RequirementCloseView(
+                requirement.getId(),
+                requirement.getStatus(),
+                Boolean.TRUE.equals(requirement.getStatusLocked()),
+                requirement.getClosedFromStatus(),
+                requirement.getClosedReason(),
+                cancelled,
+                uncancelled,
+                message);
+    }
+
+    @Transactional
+    public RequirementViewStatus reopen(AuthUser user, String requirementId) {
+        Requirement requirement = requireMemberRequirement(user, requirementId);
+        if (!RequirementStatusMachine.canReopen(requirement.getStatus())) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "只有已关闭的需求才能重新打开");
+        }
+        String previous = requirement.getClosedFromStatus();
+        if (previous == null
+                || previous.isBlank()
+                || RequirementStatusMachine.isClosed(previous)
+                || RequirementStatusMachine.isReleased(previous)) {
+            previous = "待分析";
+        }
+        String from = requirement.getStatus();
+        requirement.setStatus(previous);
+        requirement.setStatusLocked(RequirementStatusMachine.isAutoLocked(previous));
+        requirementMapper.updateById(requirement);
+        record(
+                user,
+                "REQUIREMENT_REOPEN",
+                "REQUIREMENT",
+                requirementId,
+                requirement,
+                "重新打开需求：" + requirement.getTitle(),
+                Map.of("fromStatus", from, "toStatus", previous));
+        return new RequirementViewStatus(
+                requirement.getId(),
+                requirement.getStatus(),
+                Boolean.TRUE.equals(requirement.getStatusLocked()));
+    }
+
+    @Transactional
     public RequirementViewStatus updateStatus(AuthUser user, String requirementId, UpdateRequirementStatusRequest request) {
         Requirement requirement = requireMemberRequirement(user, requirementId);
         String next = request.status().trim();
-        if (!RequirementStatusMachine.canManuallySet(next)) {
+        if (RequirementStatusMachine.isReleased(next)) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "不能手工把需求标为该状态；「已发布」只能通过发布进入");
+        }
+        if (RequirementStatusMachine.isClosed(next)) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "请使用「关闭需求」，不要手工改状态");
+        }
+        if (!RequirementStatusMachine.canManuallySet(next)) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "不能手工把需求标为该状态");
+        }
+        if (RequirementStatusMachine.isClosed(requirement.getStatus())) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "已关闭的需求请使用「重新打开」");
+        }
+        if (RequirementStatusMachine.isReleased(requirement.getStatus())) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "已发布的需求不能再改状态");
         }
         String from = requirement.getStatus();
         requirement.setStatus(next);
@@ -353,7 +466,8 @@ public class RequirementLifecycleService {
     @Transactional
     public DefectView createDefect(AuthUser user, String requirementId, CreateDefectRequest request) {
         Requirement requirement = requireMemberRequirement(user, requirementId);
-        if ("已取消".equals(requirement.getStatus()) || "已发布".equals(requirement.getStatus())) {
+        if (RequirementStatusMachine.isClosed(requirement.getStatus())
+                || RequirementStatusMachine.isReleased(requirement.getStatus())) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "当前需求状态不能登记缺陷");
         }
         Project project = projectMapper.selectById(requirement.getProjectId());
@@ -554,10 +668,16 @@ public class RequirementLifecycleService {
     }
 
     public void assertCanStart(String requirementId, String taskType) {
+        Requirement requirement = requireRequirement(requirementId);
+        if (RequirementStatusMachine.isClosed(requirement.getStatus())) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "已关闭的需求不能启动编码任务");
+        }
+        if (RequirementStatusMachine.isReleased(requirement.getStatus())) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "已发布的需求不能启动编码任务");
+        }
         if (!RequirementStatusMachine.requiresStartGate(taskType)) {
             return;
         }
-        Requirement requirement = requireRequirement(requirementId);
         GateView gates = toGateView(
                 requirement, currentDocument(requirementId), tasksOf(requirementId), defectsOf(requirementId));
         List<String> blockers = RequirementStatusMachine.startBlockers(
@@ -1261,4 +1381,14 @@ public class RequirementLifecycleService {
             GateView gates) {}
 
     public record RequirementViewStatus(String id, String status, boolean statusLocked) {}
+
+    public record RequirementCloseView(
+            String id,
+            String status,
+            boolean statusLocked,
+            String closedFromStatus,
+            String closedReason,
+            List<TaskCancelAttempt> cancelledTasks,
+            List<TaskCancelAttempt> uncancelledTasks,
+            String message) {}
 }

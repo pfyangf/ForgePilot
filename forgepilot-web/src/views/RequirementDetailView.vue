@@ -50,8 +50,26 @@
             </template>
           </div>
         </div>
+        <div v-if="board.closeAction?.closable || board.closeAction?.reopenable" class="fp-issue__actions">
+          <el-button v-if="board.closeAction.closable" :loading="closing" @click="showCloseDialog = true">
+            关闭需求
+          </el-button>
+          <HelpTip v-if="board.closeAction.closable" :text="HELP.closeRequirement" />
+          <el-button v-if="board.closeAction.reopenable" type="primary" :loading="reopening" @click="showReopenDialog = true">
+            重新打开
+          </el-button>
+          <HelpTip v-if="board.closeAction.reopenable" :text="HELP.reopenRequirement" />
+        </div>
       </div>
     </header>
+    <el-alert
+      v-if="board.closeAction?.reopenable"
+      class="block"
+      type="info"
+      show-icon
+      :closable="false"
+      :title="board.closeAction.hint || '这条需求已关闭。可以重新打开，不会自动开工或自动进入下一环节。'"
+    />
 
     <FlowBoard
       :current-stage="focusedKey"
@@ -180,6 +198,28 @@
   <el-empty v-else-if="!loading" description="没有这个需求或无权查看">
     <el-button @click="router.push('/')">返回工作台</el-button>
   </el-empty>
+  <el-dialog v-model="showCloseDialog" title="关闭需求" width="520px" destroy-on-close>
+    <p class="hint" style="margin-top: 0">{{ closeDialogText }}</p>
+    <el-input
+      v-model="closeReason"
+      type="textarea"
+      :rows="3"
+      maxlength="2000"
+      show-word-limit
+      placeholder="可选：填写关闭原因"
+    />
+    <template #footer>
+      <el-button @click="showCloseDialog = false">取消</el-button>
+      <el-button type="danger" :loading="closing" @click="confirmClose">关闭需求</el-button>
+    </template>
+  </el-dialog>
+  <el-dialog v-model="showReopenDialog" title="重新打开" width="480px" destroy-on-close>
+    <p class="hint" style="margin-top: 0">{{ reopenDialogText }}</p>
+    <template #footer>
+      <el-button @click="showReopenDialog = false">取消</el-button>
+      <el-button type="primary" :loading="reopening" @click="confirmReopen">重新打开</el-button>
+    </template>
+  </el-dialog>
 </template>
 
 <script setup lang="ts">
@@ -190,9 +230,12 @@ import DOMPurify from 'dompurify'
 import { marked } from 'marked'
 import BranchPill from '@/components/BranchPill.vue'
 import FlowBoard from '@/components/FlowBoard.vue'
+import HelpTip from '@/components/HelpTip.vue'
 import PrototypeWorkbench from '@/components/PrototypeWorkbench.vue'
 import { apiFetch } from '@/api/http'
 import { confirmLabel, sceneName, type ArtifactKey } from '@/domain/artifacts'
+import { HELP } from '@/domain/help'
+import { closeDialogCopy, reopenDialogCopy } from '@/domain/requirementClose'
 import {
   guidanceItemPath,
   referenceExcerpt,
@@ -279,11 +322,25 @@ interface ArtifactBoard {
     verificationPassed?: boolean
     readyToConfirm?: boolean
   }
+  closeAction?: {
+    closable: boolean
+    reopenable: boolean
+    closedFromStatus?: string | null
+    closedReason?: string | null
+    activeTaskCount?: number
+    runningTaskCount?: number
+    hint?: string
+  }
 }
 
 const loading = ref(false)
 const saving = ref(false)
 const generating = ref(false)
+const closing = ref(false)
+const reopening = ref(false)
+const showCloseDialog = ref(false)
+const showReopenDialog = ref(false)
+const closeReason = ref('')
 const error = ref('')
 const notices = ref<string[]>([])
 const board = ref<ArtifactBoard | null>(null)
@@ -307,6 +364,14 @@ const showActionBar = computed(() => Boolean(focused.value && (focused.value.con
 const sceneLabel = computed(() => sceneName(board.value?.sceneKey))
 const previewHtml = computed(() => DOMPurify.sanitize(marked.parse(editBody.value || focused.value?.body || '') as string))
 const documentReferences = computed(() => board.value?.documentReferences || [])
+const closeDialogText = computed(() =>
+  board.value?.closeAction?.hint ||
+  closeDialogCopy({
+    activeTaskCount: board.value?.closeAction?.activeTaskCount,
+    runningTaskCount: board.value?.closeAction?.runningTaskCount,
+  }),
+)
+const reopenDialogText = computed(() => board.value?.closeAction?.hint || reopenDialogCopy())
 
 function scopeTagClass(scope: string) {
   if (scope === 'PLATFORM') return 'is-platform'
@@ -480,6 +545,54 @@ async function confirmCurrent() {
   }
 }
 
+async function confirmClose() {
+  if (!board.value) return
+  closing.value = true
+  error.value = ''
+  try {
+    const result = await apiFetch<{ message?: string; uncancelledTasks?: Array<{ taskCode?: string; message?: string }> }>(
+      `/api/v1/requirements/${props.id}/close`,
+      {
+        method: 'POST',
+        body: JSON.stringify({ reason: closeReason.value.trim() || undefined }),
+      },
+    )
+    showCloseDialog.value = false
+    closeReason.value = ''
+    ElMessage.success(result.message || '需求已关闭')
+    if (result.uncancelledTasks?.length) {
+      ElMessage.warning(
+        result.uncancelledTasks
+          .map((item) => item.message || item.taskCode || '有任务未能取消')
+          .join('；'),
+      )
+    }
+    await reload()
+  } catch (err) {
+    error.value = err instanceof Error ? err.message : '关闭需求失败'
+    ElMessage.error(error.value)
+  } finally {
+    closing.value = false
+  }
+}
+
+async function confirmReopen() {
+  if (!board.value) return
+  reopening.value = true
+  error.value = ''
+  try {
+    await apiFetch(`/api/v1/requirements/${props.id}/reopen`, { method: 'POST' })
+    showReopenDialog.value = false
+    ElMessage.success('需求已重新打开，不会自动开工或自动进入下一环节')
+    await reload()
+  } catch (err) {
+    error.value = err instanceof Error ? err.message : '重新打开失败'
+    ElMessage.error(error.value)
+  } finally {
+    reopening.value = false
+  }
+}
+
 function onWorkbenchUpdated(payload: { board: ArtifactBoard; notices?: string[] }) {
   board.value = { ...(board.value || ({} as ArtifactBoard)), ...payload.board }
   notices.value = payload.notices || payload.board.notices || []
@@ -502,3 +615,13 @@ onMounted(() => {
   void reload()
 })
 </script>
+
+<style scoped>
+.fp-issue__actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+  padding-top: 4px;
+}
+</style>

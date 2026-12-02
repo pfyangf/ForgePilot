@@ -4,6 +4,7 @@ import com.baomidou.mybatisplus.annotation.IdType;
 import com.baomidou.mybatisplus.annotation.TableId;
 import com.baomidou.mybatisplus.annotation.TableName;
 import lombok.Getter;
+import java.time.Instant;
 import lombok.Setter;
 
 @Getter
@@ -26,5 +27,8 @@ public class Requirement {
     private String ownerId;
     private String sceneKey;
     private String createdBy;
+    private String closedFromStatus;
+    private String closedReason;
+    private String closedBy;
+    private Instant closedAt;
 }
-

@@ -41,7 +41,11 @@ import com.forgepilot.project.web.AcceptRequirementRequest;
 import com.forgepilot.project.web.CreateDefectRequest;
 import com.forgepilot.project.web.CreateReleaseRequest;
 import com.forgepilot.project.web.ReviewDecisionRequest;
+import com.forgepilot.project.lifecycle.RequirementTaskCancellation;
+import com.forgepilot.project.lifecycle.RequirementTaskCancellation.TaskCancelAttempt;
+import com.forgepilot.project.web.CloseRequirementRequest;
 import com.forgepilot.project.web.SaveDocumentRequest;
+import com.forgepilot.project.web.UpdateRequirementStatusRequest;
 import com.forgepilot.system.activity.ActivityLogRecorder;
 import com.forgepilot.system.auth.AuthUser;
 import java.util.List;
@@ -91,7 +95,8 @@ class RequirementLifecycleServiceTest {
                 gitHostingPort,
                 new RepositoryBranchService(new ProjectAccess(projectMapper, projectMemberMapper), projectRepositoryMapper, gitHostingPort),
                 new ProjectAccess(projectMapper, projectMemberMapper),
-                recorder);
+                recorder,
+                null);
         when(codingTaskMapper.selectList(any(LambdaQueryWrapper.class))).thenReturn(List.of());
         when(freezeMapper.selectList(any(LambdaQueryWrapper.class))).thenReturn(List.of());
         when(releaseTargetMapper.selectList(any(LambdaQueryWrapper.class))).thenReturn(List.of());
@@ -347,6 +352,92 @@ class RequirementLifecycleServiceTest {
         org.mockito.Mockito.verify(releaseMapper, org.mockito.Mockito.never()).insert(any(RequirementRelease.class));
     }
 
+    @Test
+    void closeStoresPreviousStatusAndRejectsReleased() {
+        when(requirementMapper.selectById(REQ)).thenReturn(requirement("待分析"));
+        var closed = service.close(user(), REQ, new CloseRequirementRequest("先不做了"));
+        assertThat(closed.status()).isEqualTo("已关闭");
+        assertThat(closed.statusLocked()).isTrue();
+        assertThat(closed.closedFromStatus()).isEqualTo("待分析");
+        assertThat(closed.closedReason()).isEqualTo("先不做了");
+        assertThat(closed.message()).isEqualTo("需求已关闭");
+
+        when(requirementMapper.selectById(REQ)).thenReturn(requirement("已发布"));
+        assertThatThrownBy(() -> service.close(user(), REQ, new CloseRequirementRequest(null)))
+                .isInstanceOf(ResponseStatusException.class)
+                .hasMessageContaining("已发布的需求不能关闭");
+    }
+
+    @Test
+    void reopenRestoresPreviousStepWithoutAutoAdvance() {
+        Requirement requirement = requirement("已关闭");
+        requirement.setClosedFromStatus("设计中");
+        when(requirementMapper.selectById(REQ)).thenReturn(requirement);
+        var reopened = service.reopen(user(), REQ);
+        assertThat(reopened.status()).isEqualTo("设计中");
+        assertThat(reopened.statusLocked()).isFalse();
+
+        when(requirementMapper.selectById(REQ)).thenReturn(requirement("待分析"));
+        assertThatThrownBy(() -> service.reopen(user(), REQ))
+                .isInstanceOf(ResponseStatusException.class)
+                .hasMessageContaining("只有已关闭的需求才能重新打开");
+    }
+
+    @Test
+    void closeCancelsOpenTasksAndStillClosesWhenCancelFails() {
+        RequirementTaskCancellation cancellation = (user, requirementId, reason) -> List.of(
+                new TaskCancelAttempt("t1", "TASK-1", "RUNNING", true, null),
+                new TaskCancelAttempt("t2", "TASK-2", "RUNNING", false, "未能通过现有取消接口结束该任务"));
+        RequirementLifecycleService local = new RequirementLifecycleService(
+                requirementMapper,
+                analysisDraftMapper,
+                projectMapper,
+                projectRepositoryMapper,
+                reviewMapper,
+                documentMapper,
+                defectMapper,
+                releaseMapper,
+                releaseItemMapper,
+                codingTaskMapper,
+                freezeMapper,
+                releaseTargetMapper,
+                gitHostingPort,
+                new RepositoryBranchService(
+                        new ProjectAccess(projectMapper, projectMemberMapper), projectRepositoryMapper, gitHostingPort),
+                new ProjectAccess(projectMapper, projectMemberMapper),
+                recorder,
+                cancellation);
+        when(requirementMapper.selectById(REQ)).thenReturn(requirement("开发中"));
+        var closed = local.close(user(), REQ, new CloseRequirementRequest(null));
+        assertThat(closed.status()).isEqualTo("已关闭");
+        assertThat(closed.cancelledTasks()).extracting(TaskCancelAttempt::taskCode).containsExactly("TASK-1");
+        assertThat(closed.uncancelledTasks()).extracting(TaskCancelAttempt::taskCode).containsExactly("TASK-2");
+        assertThat(closed.message()).contains("未能取消");
+        assertThat(closed.message()).contains("不会再自动推进或自动合并");
+    }
+
+    @Test
+    void updateStatusCannotMarkClosedOrReleased() {
+        when(requirementMapper.selectById(REQ)).thenReturn(requirement("待分析"));
+        assertThatThrownBy(() -> service.updateStatus(user(), REQ, new UpdateRequirementStatusRequest("已关闭", null)))
+                .isInstanceOf(ResponseStatusException.class)
+                .hasMessageContaining("关闭需求");
+        assertThatThrownBy(() -> service.updateStatus(user(), REQ, new UpdateRequirementStatusRequest("已发布", null)))
+                .isInstanceOf(ResponseStatusException.class)
+                .hasMessageContaining("已发布");
+    }
+
+    @Test
+    void closedRequirementCannotStartCoding() {
+        when(requirementMapper.selectById(REQ)).thenReturn(requirement("已关闭"));
+        assertThatThrownBy(() -> service.assertCanStart(REQ, "IMPLEMENT"))
+                .isInstanceOf(ResponseStatusException.class)
+                .hasMessageContaining("已关闭的需求不能启动编码任务");
+        assertThatThrownBy(() -> service.assertCanStart(REQ, "DOCS"))
+                .isInstanceOf(ResponseStatusException.class)
+                .hasMessageContaining("已关闭的需求不能启动编码任务");
+    }
+
     private AuthUser user() {
         return new AuthUser(USER, USER, USER, "t1", List.of("MEMBER"), List.of("projects"));
     }
@@ -376,7 +467,7 @@ class RequirementLifecycleServiceTest {
         requirement.setCode("REQ-PAY-1");
         requirement.setTitle("九九乘法表页面");
         requirement.setStatus(status);
-        requirement.setStatusLocked("已完成".equals(status) || "已发布".equals(status) || "已取消".equals(status));
+        requirement.setStatusLocked("已完成".equals(status) || "已发布".equals(status) || "已关闭".equals(status) || "已取消".equals(status));
         return requirement;
     }
 }

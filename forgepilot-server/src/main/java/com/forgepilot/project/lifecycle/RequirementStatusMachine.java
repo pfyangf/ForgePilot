@@ -19,7 +19,7 @@ public final class RequirementStatusMachine {
             "测试中",
             "待验收",
             "已完成",
-            "已取消",
+            "已关闭",
             "已发布");
 
     public static final List<String> STAGES = List.of(
@@ -39,7 +39,7 @@ public final class RequirementStatusMachine {
             "验收测试",
             "发布");
 
-    public static final Set<String> AUTO_LOCKED = Set.of("已完成", "已取消", "已发布");
+    public static final Set<String> AUTO_LOCKED = Set.of("已完成", "已关闭", "已取消", "已发布");
 
     public static final Set<String> EXECUTING_TASK =
             Set.of("PREPARING", "RUNNING", "WAITING_USER", "VERIFYING", "WAITING_APPROVAL");
@@ -81,8 +81,24 @@ public final class RequirementStatusMachine {
         return hasBlockingDefects ? "开发中" : "测试中";
     }
 
+    public static boolean isClosed(String status) {
+        return "已关闭".equals(status) || "已取消".equals(status);
+    }
+
+    public static boolean isReleased(String status) {
+        return "已发布".equals(status);
+    }
+
+    public static boolean canClose(String status) {
+        return status != null && !status.isBlank() && !isReleased(status) && !isClosed(status);
+    }
+
+    public static boolean canReopen(String status) {
+        return isClosed(status);
+    }
+
     public static boolean canManuallySet(String status) {
-        return STATUSES.contains(status) && !"已发布".equals(status);
+        return STATUSES.contains(status) && !isReleased(status) && !isClosed(status);
     }
 
     public static boolean canAccept(String status, boolean hasBlockingDefects) {

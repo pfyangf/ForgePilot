@@ -177,7 +177,7 @@
         </el-table-column>
         <el-table-column label="状态" width="120">
           <template #default="{ row }">
-            <span class="fp-status-tag" :class="'is-' + (row.status === '已发布' || row.status === '已完成' ? 'success' : row.status === '待验收' ? 'warning' : 'primary')">{{ row.status }}</span>
+            <span class="fp-status-tag" :class="'is-' + (row.status === '已发布' || row.status === '已完成' ? 'success' : row.status === '已关闭' || row.status === '已取消' ? 'danger' : row.status === '待验收' ? 'warning' : 'primary')">{{ row.status }}</span>
           </template>
         </el-table-column>
         <el-table-column prop="priority" label="优先级" width="100" />

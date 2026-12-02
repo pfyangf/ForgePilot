@@ -21,6 +21,7 @@ import com.forgepilot.project.persistence.ProjectMapper;
 import com.forgepilot.project.persistence.ProjectRepositoryMapper;
 import com.forgepilot.project.persistence.RequirementMapper;
 import com.forgepilot.project.lifecycle.RequirementLifecycleService;
+import com.forgepilot.project.lifecycle.RequirementStatusMachine;
 import com.forgepilot.project.service.ProjectAccess;
 import com.forgepilot.system.activity.ActivityLogRecorder;
 import com.forgepilot.system.auth.AuthUser;
@@ -111,10 +112,10 @@ public class TaskService {
         if ("ARCHIVED".equals(project.getStatus())) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "归档项目不能创建任务");
         }
-        if ("已取消".equals(requirement.getStatus())
+        if (RequirementStatusMachine.isClosed(requirement.getStatus())
                 || "已完成".equals(requirement.getStatus())
-                || "已发布".equals(requirement.getStatus())) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "已完成、已取消或已发布的需求不能再拆任务");
+                || RequirementStatusMachine.isReleased(requirement.getStatus())) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "已完成、已关闭或已发布的需求不能再拆任务");
         }
         if ("BUGFIX".equals(request.taskType())) {
             lifecycleService.requireDefectForBugfix(requirementId, request.defectId());

@@ -153,7 +153,7 @@ export function artifactGroups(scene?: unknown, current?: ArtifactKey, status = 
 
 export function artifactBoardTitle(status: string, current?: string) {
   if (status === '已发布') return '需求已发布，这条流水线已经走完'
-  if (status === '已取消') return '这条需求已取消'
+  if (status === '已关闭' || status === '已取消') return '这条需求已关闭'
   if (status === '已完成') return '验收已通过，发布前请确认要合并的目标分支'
   const label = artifactLabel(current || currentArtifactKey(status))
   if (current === 'PROTOTYPE' || (status === '设计中' && current !== 'DESIGN' && current !== 'VISUAL_DESIGN')) {

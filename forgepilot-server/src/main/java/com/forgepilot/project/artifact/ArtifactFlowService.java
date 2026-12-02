@@ -147,7 +147,7 @@ public class ArtifactFlowService {
     }
 
     public ArtifactActionResult save(AuthUser user, String requirementId, String artifactKey, SaveArtifactRequest request) {
-        Requirement requirement = requireVisible(user, requirementId);
+        Requirement requirement = requireOpen(user, requirementId);
         String key = normalizeKey(user, requirement, artifactKey);
         if (request != null && notBlank(request.body())) {
             if (SceneCatalog.isSpecKey(key)) {
@@ -175,7 +175,7 @@ public class ArtifactFlowService {
 
     public ArtifactActionResult revise(
             AuthUser user, String requirementId, String artifactKey, ReviseArtifactRequest request) {
-        Requirement requirement = requireVisible(user, requirementId);
+        Requirement requirement = requireOpen(user, requirementId);
         String key = normalizeKey(user, requirement, artifactKey);
         String instruction = request == null ? "" : nullToEmpty(request.instruction()).trim();
         if (instruction.isBlank()) {
@@ -241,7 +241,7 @@ public class ArtifactFlowService {
 
     public ArtifactActionResult generate(
             AuthUser user, String requirementId, String artifactKey, ReviseArtifactRequest request) {
-        Requirement requirement = requireVisible(user, requirementId);
+        Requirement requirement = requireOpen(user, requirementId);
         String key = normalizeKey(user, requirement, artifactKey);
         String instruction = request != null && notBlank(request.instruction())
                 ? request.instruction().trim()
@@ -280,7 +280,7 @@ public class ArtifactFlowService {
     }
 
     public ArtifactActionResult insertAsset(AuthUser user, String requirementId, InsertAssetRequest request) {
-        Requirement requirement = requireVisible(user, requirementId);
+        Requirement requirement = requireOpen(user, requirementId);
         if (request == null || !notBlank(request.assetId())) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "请选择要插入的素材");
         }
@@ -310,7 +310,7 @@ public class ArtifactFlowService {
 
     public ArtifactActionResult confirm(
             AuthUser user, String requirementId, String artifactKey, ConfirmArtifactRequest request) {
-        Requirement requirement = requireVisible(user, requirementId);
+        Requirement requirement = requireOpen(user, requirementId);
         String key = normalizeKey(user, requirement, artifactKey);
         Project project = projectAccess.requireProjectMember(user, requirement.getProjectId());
         List<String> keys = sceneConfigService.requireEnabled(project, requirement.getSceneKey()).artifactKeys();
@@ -563,23 +563,21 @@ public class ArtifactFlowService {
         boolean openDefects = hasStatus(requirement.getId(), "OPEN", "IN_FIX");
         boolean fixedDefects = hasStatus(requirement.getId(), "FIXED");
         List<String> keys = scene.artifactKeys();
-        String currentKey = "已取消".equals(requirement.getStatus())
-                ? SceneCatalog.firstKey(requirement.getSceneKey())
-                : resolveCurrentKey(requirement, keys);
+        String currentKey = resolveCurrentKey(requirement, keys);
         int currentIdx = keys.indexOf(currentKey);
         if (currentIdx < 0) {
             currentIdx = 0;
         }
-        if ("已发布".equals(requirement.getStatus())) {
+        if (RequirementStatusMachine.isReleased(requirement.getStatus())) {
             currentIdx = keys.size();
         }
         List<ArtifactItemView> items = new ArrayList<>();
         for (int i = 0; i < keys.size(); i++) {
             String key = keys.get(i);
             String state = i < currentIdx ? "done" : i == currentIdx ? "current" : "todo";
-            if ("已发布".equals(requirement.getStatus())) {
+            if (RequirementStatusMachine.isReleased(requirement.getStatus())) {
                 state = "done";
-            } else if ("已取消".equals(requirement.getStatus()) && i != currentIdx) {
+            } else if (RequirementStatusMachine.isClosed(requirement.getStatus()) && i != currentIdx) {
                 state = i < currentIdx ? "done" : "todo";
             }
             items.add(toItem(requirement, detail, key, state, key.equals(currentKey) || "current".equals(state), keys));
@@ -622,7 +620,45 @@ public class ArtifactFlowService {
                 testSummary(tasks, requirement.getId()),
                 bindingGaps,
                 documentReferencesFor(project),
-                notices == null ? List.of() : List.copyOf(notices));
+                notices == null ? List.of() : List.copyOf(notices),
+                closeAction(requirement, tasks));
+    }
+
+    private CloseActionView closeAction(Requirement requirement, List<TaskView> tasks) {
+        int activeTaskCount = 0;
+        int runningTaskCount = 0;
+        if (tasks != null) {
+            for (TaskView task : tasks) {
+                if (task == null || "CANCELLED".equals(task.status()) || "COMPLETED".equals(task.status())
+                        || "FAILED".equals(task.status())) {
+                    continue;
+                }
+                activeTaskCount++;
+                if (RequirementStatusMachine.EXECUTING_TASK.contains(task.status())) {
+                    runningTaskCount++;
+                }
+            }
+        }
+        boolean closable = RequirementStatusMachine.canClose(requirement.getStatus());
+        boolean reopenable = RequirementStatusMachine.canReopen(requirement.getStatus());
+        String hint;
+        if (RequirementStatusMachine.isReleased(requirement.getStatus())) {
+            hint = "已发布的需求不能关闭，关闭不会撤回发布。";
+        } else if (reopenable) {
+            hint = "重新打开会回到关闭前的环节，不会自动开工、自动合并或自动进入下一环节。";
+        } else if (activeTaskCount > 0 || runningTaskCount > 0) {
+            hint = "关闭后，这条需求将变为「已关闭」，不会再进入后续流水线环节。将尝试取消尚未结束的编码任务（使用平台已有的取消能力）。若无法取消正在运行的任务，关闭后也不会再自动推进或自动合并。";
+        } else {
+            hint = "关闭后，这条需求将变为「已关闭」，不会再进入后续流水线环节。";
+        }
+        return new CloseActionView(
+                closable,
+                reopenable,
+                requirement.getClosedFromStatus(),
+                requirement.getClosedReason(),
+                activeTaskCount,
+                runningTaskCount,
+                hint);
     }
 
     private List<DocumentReference> documentReferencesFor(Project project) {
@@ -660,11 +696,17 @@ public class ArtifactFlowService {
         String body = fillBody || "done".equals(state) || "current".equals(state) ? bodyFor(requirement, detail, key) : "";
         boolean current = "current".equals(state);
         boolean editable = current
+                && !RequirementStatusMachine.isReleased(requirement.getStatus())
+                && !RequirementStatusMachine.isClosed(requirement.getStatus())
                 && (SceneCatalog.isSpecKey(key)
                         || SceneCatalog.DESIGN.equals(key)
                         || SceneCatalog.isVersionedKey(key));
-        boolean confirmable = current && !"已发布".equals(requirement.getStatus()) && !"已取消".equals(requirement.getStatus());
-        if (SceneCatalog.RELEASE.equals(key) && !"已完成".equals(requirement.getStatus()) && !"已发布".equals(requirement.getStatus())) {
+        boolean confirmable = current
+                && !RequirementStatusMachine.isReleased(requirement.getStatus())
+                && !RequirementStatusMachine.isClosed(requirement.getStatus());
+        if (SceneCatalog.RELEASE.equals(key)
+                && !"已完成".equals(requirement.getStatus())
+                && !RequirementStatusMachine.isReleased(requirement.getStatus())) {
             confirmable = false;
         }
         String contentType = SceneCatalog.PROTOTYPE.equals(key) ? "text/html" : "text/markdown";
@@ -996,6 +1038,17 @@ public class ArtifactFlowService {
 
     private Requirement requireVisible(AuthUser user, String requirementId) {
         return requirementService.requireVisible(user, requirementId);
+    }
+
+    private Requirement requireOpen(AuthUser user, String requirementId) {
+        Requirement requirement = requireVisible(user, requirementId);
+        if (RequirementStatusMachine.isClosed(requirement.getStatus())) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "已关闭的需求不能再修改或确认生成物");
+        }
+        if (RequirementStatusMachine.isReleased(requirement.getStatus())) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "已发布的需求不能再修改或确认生成物");
+        }
+        return requirement;
     }
 
     private Requirement requireRequirement(String requirementId) {
@@ -1402,6 +1455,11 @@ public class ArtifactFlowService {
 
     private String resolveCurrentKey(Requirement requirement, List<String> keys) {
         String status = requirement.getStatus();
+        if (RequirementStatusMachine.isClosed(status)
+                && requirement.getClosedFromStatus() != null
+                && !requirement.getClosedFromStatus().isBlank()) {
+            status = requirement.getClosedFromStatus();
+        }
         if ("待分析".equals(status) || "待需求评审".equals(status) || status == null) {
             return keys == null || keys.isEmpty() ? SceneCatalog.firstKey(requirement.getSceneKey()) : keys.get(0);
         }
@@ -1789,7 +1847,17 @@ public class ArtifactFlowService {
             TestSummary test,
             List<String> bindingGaps,
             List<DocumentReference> documentReferences,
-            List<String> notices) {}
+            List<String> notices,
+            CloseActionView closeAction) {}
+
+    public record CloseActionView(
+            boolean closable,
+            boolean reopenable,
+            String closedFromStatus,
+            String closedReason,
+            int activeTaskCount,
+            int runningTaskCount,
+            String hint) {}
 
     public record DocumentReference(String id, String scope, String kind, String title, String body) {}
 

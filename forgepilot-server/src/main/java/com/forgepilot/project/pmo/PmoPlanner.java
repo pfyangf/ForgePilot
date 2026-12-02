@@ -46,6 +46,9 @@ public final class PmoPlanner {
         }
         List<PmoCandidate> candidates = new ArrayList<>();
         String status = snapshot.status();
+        if (RequirementStatusMachine.isClosed(status)) {
+            return List.of();
+        }
         switch (status) {
             case "待分析" -> candidates.add(guidance(
                     snapshot,
@@ -80,7 +83,7 @@ public final class PmoPlanner {
             case "已发布" -> candidates.add(guidance(
                     snapshot, KIND_VIEW_RELEASE, "这条需求已经发布。可回看流水线和发布记录。", "查看发布记录"));
             default -> {
-                // 待开发 / 开发中 / 测试中 / 已取消 在下面按规则补充
+                // 待开发 / 开发中 / 测试中 在下面按规则补充
             }
         }
 

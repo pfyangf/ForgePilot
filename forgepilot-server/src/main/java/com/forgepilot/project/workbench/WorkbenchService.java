@@ -7,6 +7,7 @@ import com.forgepilot.execution.persistence.AgentSessionMapper;
 import com.forgepilot.execution.persistence.CodingTaskMapper;
 import com.forgepilot.project.domain.Project;
 import com.forgepilot.project.domain.Requirement;
+import com.forgepilot.project.lifecycle.RequirementStatusMachine;
 import com.forgepilot.project.persistence.ProjectMapper;
 import com.forgepilot.project.persistence.ProjectMemberMapper;
 import com.forgepilot.project.persistence.RequirementMapper;
@@ -86,7 +87,8 @@ public class WorkbenchService {
             boolean mine = WorkbenchAccess.isMyTask(
                     user.userId(), task.getCreatedBy(), task.getOwnerId(), parent.getCreatedBy(), parent.getOwnerId());
             String sessionStatus = latestSessionByTask.get(task.getId());
-            boolean waiting = mine && WorkbenchAccess.isWaitingOnMe(task.getStatus(), sessionStatus);
+            boolean closed = RequirementStatusMachine.isClosed(parent.getStatus());
+            boolean waiting = mine && !closed && WorkbenchAccess.isWaitingOnMe(task.getStatus(), sessionStatus);
             boolean include = switch (scope) {
                 case MEMBER -> true;
                 case MINE -> mine;
@@ -129,12 +131,14 @@ public class WorkbenchService {
             }
             boolean mine = WorkbenchAccess.isMyRequirement(
                     user.userId(), requirement.getCreatedBy(), requirement.getOwnerId());
+            boolean closed = RequirementStatusMachine.isClosed(requirement.getStatus());
             boolean waitingOnRequirement =
-                    mine && WorkbenchAccess.isRequirementWaitingOnMe(requirement.getStatus());
+                    mine && !closed && WorkbenchAccess.isRequirementWaitingOnMe(requirement.getStatus());
             boolean include = switch (scope) {
                 case MEMBER -> true;
                 case MINE -> mine;
-                case WAITING -> waitingRequirementIds.contains(requirement.getId()) || waitingOnRequirement;
+                case WAITING -> !closed
+                        && (waitingRequirementIds.contains(requirement.getId()) || waitingOnRequirement);
             };
             if (!include) {
                 continue;
@@ -165,6 +169,9 @@ public class WorkbenchService {
                     if (project == null
                             || !WorkbenchAccess.canSeeProject(
                                     user.tenantId(), project.getTenantId(), memberships, project.getId())) {
+                        return false;
+                    }
+                    if (RequirementStatusMachine.isClosed(requirement.getStatus())) {
                         return false;
                     }
                     boolean mine = WorkbenchAccess.isMyRequirement(

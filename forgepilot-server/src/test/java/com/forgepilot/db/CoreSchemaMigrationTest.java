@@ -109,4 +109,17 @@ class CoreSchemaMigrationTest {
         assertThat(to).isGreaterThan(from);
         return sql.substring(from, to);
     }
+
+    @Test
+    void closeMigrationRenamesCancelledAndAddsCloseMetadata() throws IOException {
+        String sql = new String(
+                new ClassPathResource("db/migration/V15__requirement_close.sql").getContentAsByteArray(),
+                StandardCharsets.UTF_8);
+        assertThat(sql).contains("set status = '已关闭' where status = '已取消'");
+        assertThat(sql).contains("'已关闭'");
+        assertThat(sql).contains("closed_from_status");
+        assertThat(sql).contains("closed_reason");
+        assertThat(sql).contains("closed_by");
+        assertThat(sql).contains("closed_at");
+    }
 }

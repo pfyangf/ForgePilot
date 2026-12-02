@@ -3,6 +3,7 @@ import { computed, ref } from 'vue'
 import { apiFetch } from '@/api/http'
 import { useAuthStore } from '@/stores/auth'
 import { isTaskDraft, proposalInboxSummary, requirementIdsWithTaskDrafts, type PmoProposal } from '@/domain/pmo'
+import { isClosedRequirement } from '@/domain/requirementClose'
 import type { WorkRequirement, WorkTask } from '@/types'
 
 interface WorkbenchCounts {
@@ -248,6 +249,7 @@ export const useWorkbenchStore = defineStore('workbench', () => {
       taskType?: string
     }> = []
     for (const requirement of requirements.value) {
+      if (isClosedRequirement(String(requirement.status))) continue
       if (requirement.status === '待验收') {
         items.push({
           kind: 'requirement',
@@ -259,7 +261,11 @@ export const useWorkbenchStore = defineStore('workbench', () => {
         })
       }
     }
+    const closedIds = new Set(
+      requirements.value.filter((item) => isClosedRequirement(String(item.status))).map((item) => item.id),
+    )
     for (const task of tasks.value) {
+      if (closedIds.has(task.requirementId)) continue
       if (task.status === 'WAITING_APPROVAL') {
         items.push({
           kind: 'task',
@@ -283,6 +289,7 @@ export const useWorkbenchStore = defineStore('workbench', () => {
     const draftedRequirementIds = requirementIdsWithTaskDrafts(proposals.value)
     if (scope.value === 'waiting') {
       for (const requirement of requirements.value) {
+        if (isClosedRequirement(String(requirement.status))) continue
         if (['待分析', '待需求评审', '设计中', '待设计评审', '待开发'].includes(String(requirement.status))) {
           if (requirement.status === '待开发' && draftedRequirementIds.has(requirement.id)) {
             continue
@@ -354,14 +361,22 @@ export const useWorkbenchStore = defineStore('workbench', () => {
       proposals.value = (snapshot.proposals || []).filter(isTaskDraft)
       if (nextScope === 'waiting') {
         const draftedRequirementIds = requirementIdsWithTaskDrafts(proposals.value)
+        const closedRequirementIds = new Set(
+          snapshot.requirements.filter((item) => isClosedRequirement(item.status)).map((item) => item.id),
+        )
         waitingActionCount.value =
           snapshot.requirements.filter((item) => {
+            if (isClosedRequirement(item.status)) return false
             if (!['待分析', '待需求评审', '设计中', '待设计评审', '待开发', '待验收'].includes(item.status)) {
               return false
             }
             return !(item.status === '待开发' && draftedRequirementIds.has(item.id))
           }).length +
-          snapshot.tasks.filter((item) => ['WAITING_APPROVAL', 'WAITING_USER'].includes(item.status)).length +
+          snapshot.tasks.filter(
+            (item) =>
+              !closedRequirementIds.has(item.requirementId) &&
+              ['WAITING_APPROVAL', 'WAITING_USER'].includes(item.status),
+          ).length +
           proposals.value.length
       }
     } catch (err) {

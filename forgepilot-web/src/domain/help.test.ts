@@ -17,6 +17,8 @@ describe('help copy', () => {
     expect(HELP.inbox).toContain('当前需要你确认')
     expect(HELP.themeSwitch).toContain('默认是深色主题')
     expect(HELP.stageActions).toContain('只按当前环节')
+    expect(HELP.closeRequirement).toContain('未发布的需求可以关闭')
+    expect(HELP.reopenRequirement).toContain('不会自动开工')
     for (const text of Object.values(HELP)) {
       expect(text).not.toMatch(/[あ-んア-ン]/)
     }

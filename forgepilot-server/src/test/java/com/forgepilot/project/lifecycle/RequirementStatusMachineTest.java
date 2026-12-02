@@ -46,6 +46,15 @@ class RequirementStatusMachineTest {
         assertThat(RequirementStatusMachine.canRelease("待验收")).isFalse();
         assertThat(RequirementStatusMachine.canManuallySet("测试中")).isTrue();
         assertThat(RequirementStatusMachine.canManuallySet("已发布")).isFalse();
+        assertThat(RequirementStatusMachine.canManuallySet("已关闭")).isFalse();
+        assertThat(RequirementStatusMachine.canClose("待分析")).isTrue();
+        assertThat(RequirementStatusMachine.canClose("已完成")).isTrue();
+        assertThat(RequirementStatusMachine.canClose("已发布")).isFalse();
+        assertThat(RequirementStatusMachine.canClose("已关闭")).isFalse();
+        assertThat(RequirementStatusMachine.canReopen("已关闭")).isTrue();
+        assertThat(RequirementStatusMachine.canReopen("已取消")).isTrue();
+        assertThat(RequirementStatusMachine.canReopen("开发中")).isFalse();
+        assertThat(RequirementStatusMachine.isClosed("已取消")).isTrue();
     }
 
     @Test
@@ -126,5 +135,20 @@ class RequirementStatusMachineTest {
                 .isEqualTo(13);
         assertThat(RequirementStatusMachine.currentStageIndex("已发布", READY_GATES, List.of(), List.of()))
                 .isEqualTo(14);
+    }
+
+    @Test
+    void closedStatusIsAutoLockedAndNotOverwritten() {
+        assertThat(RequirementStatusMachine.isAutoLocked("已关闭")).isTrue();
+        assertThat(RequirementStatusMachine.autoStatus(
+                        "已关闭",
+                        List.of(new TaskSnapshot("IMPLEMENT", "RUNNING")),
+                        false))
+                .isEqualTo("已关闭");
+        assertThat(RequirementStatusMachine.autoStatus(
+                        "已取消",
+                        List.of(new TaskSnapshot("IMPLEMENT", "RUNNING")),
+                        false))
+                .isEqualTo("已取消");
     }
 }

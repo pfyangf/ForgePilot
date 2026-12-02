@@ -112,6 +112,36 @@ class WorkbenchServiceTest {
     }
 
     @Test
+    void closedRequirementsLeaveWaitingButStayInMemberScope() {
+        when(requirementMapper.selectList(any(LambdaQueryWrapper.class))).thenReturn(List.of(
+                requirement("r-mine", PROJECT_A, USER_A, USER_A, "待分析"),
+                requirement("r-design", PROJECT_A, USER_A, USER_A, "设计中"),
+                requirement("r-closed", PROJECT_A, USER_A, USER_A, "已关闭"),
+                requirement("r-other", PROJECT_A, "boss", "boss", "待开发")));
+        when(codingTaskMapper.selectList(any(LambdaQueryWrapper.class))).thenReturn(List.of(
+                task("t-wait", "r-mine", PROJECT_A, USER_A, USER_A, "WAITING_APPROVAL"),
+                task("t-closed", "r-closed", PROJECT_A, USER_A, USER_A, "WAITING_APPROVAL"),
+                task("t-peer", "r-other", PROJECT_A, "boss", "boss", "PENDING")));
+        AuthUser user = new AuthUser(USER_A, "demo_member", "演示成员", TENANT_A, List.of("MEMBER"), List.of("dashboard"));
+
+        WorkbenchSnapshot waiting = service.load(user, WorkbenchScope.WAITING);
+        assertThat(waiting.requirements()).extracting(WorkbenchRequirementItem::id)
+                .contains("r-mine", "r-design")
+                .doesNotContain("r-closed");
+        assertThat(waiting.tasks()).extracting(WorkbenchTaskItem::id)
+                .contains("t-wait")
+                .doesNotContain("t-closed");
+
+        WorkbenchSnapshot member = service.load(user, WorkbenchScope.MEMBER);
+        assertThat(member.requirements()).extracting(WorkbenchRequirementItem::id)
+                .contains("r-closed", "r-mine", "r-design", "r-other");
+        assertThat(member.tasks()).extracting(WorkbenchTaskItem::id).contains("t-closed");
+
+        WorkbenchSnapshot mine = service.load(user, WorkbenchScope.MINE);
+        assertThat(mine.requirements()).extracting(WorkbenchRequirementItem::id).contains("r-closed");
+    }
+
+    @Test
     void otherTenantUserCannotSeeDemoProjectEvenIfIdsLeak() {
         when(projectMemberMapper.findProjectIdsByUserId("other")).thenReturn(List.of(PROJECT_B));
         when(projectMapper.selectList(any(LambdaQueryWrapper.class)))
