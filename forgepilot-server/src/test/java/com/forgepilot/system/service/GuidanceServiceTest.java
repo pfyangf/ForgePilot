@@ -62,6 +62,33 @@ class GuidanceServiceTest {
     }
 
     @Test
+    void applicableConventionsOnlyIncludePlatformTenantAndCurrentProject() {
+        GuidanceItem platform = item("PLATFORM", null, null, "CONVENTION", "提交说明", "平台要求写明时机", true, true);
+        platform.setId("g-platform");
+        GuidanceItem tenant = item("TENANT", "t1", null, "CONVENTION", "提交说明", "公司要求附工单号", true, true);
+        tenant.setId("g-tenant");
+        GuidanceItem demo = item("PROJECT", "t1", "p-demo", "CONVENTION", "乘法表交互", "结果区不要抖动", true, true);
+        demo.setId("g-demo");
+        GuidanceItem payment = item("PROJECT", "t1", "p-pay", "CONVENTION", "模块边界", "web 不直接访问支付库", true, true);
+        payment.setId("g-pay");
+        GuidanceItem otherTenant = item("TENANT", "t-other", null, "CONVENTION", "提交说明", "别的公司规则", true, true);
+        otherTenant.setId("g-other");
+        List<GuidanceItem> all = List.of(platform, tenant, demo, payment, otherTenant);
+        when(guidanceItemMapper.selectList(any(LambdaQueryWrapper.class))).thenReturn(all);
+
+        var items = service.applicableConventions("t1", "p-demo");
+        assertThat(items)
+                .extracting(GuidanceService.EffectiveItem::guidanceItemId)
+                .containsExactlyInAnyOrder("g-platform", "g-tenant", "g-demo");
+        assertThat(items)
+                .extracting(GuidanceService.EffectiveItem::body)
+                .doesNotContain("web 不直接访问支付库")
+                .doesNotContain("别的公司规则");
+        assertThat(GuidanceService.inCompositionScope(payment, "t1", "p-demo")).isFalse();
+        assertThat(GuidanceService.inCompositionScope(demo, "t1", "p-demo")).isTrue();
+    }
+
+    @Test
     void snapshotPersistsWithoutAgentSession() {
         when(guidanceItemMapper.selectList(any(LambdaQueryWrapper.class))).thenReturn(List.of(
                 item("TENANT", "t1", null, "CONVENTION", "提交说明", "公司要求带工单号", true, true)));

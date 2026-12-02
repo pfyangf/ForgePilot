@@ -621,7 +621,32 @@ public class ArtifactFlowService {
                 codingSummary(tasks, highlightTaskId),
                 testSummary(tasks, requirement.getId()),
                 bindingGaps,
+                documentReferencesFor(project),
                 notices == null ? List.of() : List.copyOf(notices));
+    }
+
+    private List<DocumentReference> documentReferencesFor(Project project) {
+        if (project == null || guidanceService == null) {
+            return List.of();
+        }
+        try {
+            List<EffectiveItem> items =
+                    guidanceService.applicableConventions(project.getTenantId(), project.getId());
+            if (items == null || items.isEmpty()) {
+                return List.of();
+            }
+            return items.stream()
+                    .map(item -> new DocumentReference(
+                            item.guidanceItemId(),
+                            item.scope(),
+                            item.kind(),
+                            item.title(),
+                            item.body()))
+                    .toList();
+        } catch (RuntimeException ex) {
+            log.warn("加载文档引用失败 project={}: {}", project.getId(), messageOf(ex));
+            return List.of();
+        }
     }
 
     private ArtifactItemView toItem(
@@ -1060,11 +1085,11 @@ public class ArtifactFlowService {
 
     private static String defaultGenerateHint(String key) {
         return switch (key) {
-            case SceneCatalog.DESIGN -> "请根据需求说明和适用规约写一份可直接确认的设计文档，必须包含：背景与目标、功能说明与页面结构、交互说明、技术方案、数据与校验、规范与约束、验收标准。规范与约束需写入适用的平台/租户/本项目规约，并补充与本需求相关的界面、代码和测试规范。不要只重复需求原文，不要编造仓库或分支名。";
+            case SceneCatalog.DESIGN -> "请根据需求说明和适用规约写一份可直接确认的设计文档，必须包含：背景与目标、功能说明与页面结构、交互说明、技术方案、数据与校验、规范与约束、验收标准。「规范与约束」应引用适用的平台/租户/本项目规约文档（写明层次和标题），并补充与本需求相关的界面、代码和测试约束。不要把提交规则原文整段粘贴进正文。不要只重复需求原文，不要编造仓库或分支名。";
             case SceneCatalog.PROTOTYPE -> "请根据需求说明和素材库输出一份完整可点击的单文件 HTML 原型。使用苹果科技白+蓝，蓝色只做强调。不要编造仓库或分支名。";
-            case SceneCatalog.VISUAL_DESIGN -> "请根据已确认的原型、需求说明和适用规约写一份可直接确认的设计稿，包含设计目标、页面结构、视觉规范、组件与状态、与原型的对应关系和规范与约束。不要编造仓库或分支名。";
+            case SceneCatalog.VISUAL_DESIGN -> "请根据已确认的原型、需求说明和适用规约写一份可直接确认的设计稿，包含设计目标、页面结构、视觉规范、组件与状态、与原型的对应关系和规范与约束。「规范与约束」应引用适用规约文档的层次和标题，不要把提交规则原文整段粘贴进正文。不要编造仓库或分支名。";
             case SceneCatalog.DEFECT -> "请把缺陷现象、复现步骤和期望结果写清楚，便于直接开始修复。";
-            default -> "请根据用户填写的标题和描述，生成结构清楚、可直接确认的需求说明。";
+            default -> "请根据用户填写的标题和描述，生成结构清楚、可直接确认的需求说明。只写背景、目标、范围和待确认问题等需求内容，不要写入平台/公司/项目规约，也不要写「规范与约束」章节。";
         };
     }
 
@@ -1118,33 +1143,44 @@ public class ArtifactFlowService {
         out.append("特征层规范：\n");
         out.append("- 界面与提示使用简体中文（zh-CN）。\n");
         out.append("- 代码保持可读、可测试，校验与展示逻辑应能单独验证。\n");
-        out.append("- 实现与提交说明须遵守上方列出的适用规约。\n");
+        out.append("- 实现与提交说明须遵守文档引用中列出的适用规约。\n");
         out.append("- 不编造仓库、分支或未提供的接口。\n\n");
         out.append("## 验收标准\n\n");
         out.append("- 按需求说明，给定合法输入即可得到正确、完整的展示结果。\n");
         out.append("- 非法或空输入有明确提示，页面不崩溃、不展示误导性结果。\n");
         out.append("- 覆盖典型路径与边界情况，测试要点可执行。\n");
-        out.append("- 适用规约在实现和提交说明中得到遵守。\n");
+        out.append("- 文档引用中的适用规约在实现和提交说明中得到遵守。\n");
         return out.toString();
     }
 
     static String formatConventions(List<EffectiveItem> conventions) {
         if (conventions == null || conventions.isEmpty()) {
-            return "当前项目没有额外的目录规约。仍应遵守下列特征层规范。\n\n";
+            return "当前项目没有额外的目录规约。仍应遵守下列特征层规范。完整条文如有，见页面「文档引用」。\n\n";
         }
         StringBuilder out = new StringBuilder();
-        out.append("适用规约（仅限平台、本租户和当前项目）：\n\n");
+        out.append("下列适用规约请在实现中遵守，完整条文见页面「文档引用」，本节只引用文档标题，不粘贴提交规则原文：\n\n");
         for (EffectiveItem item : conventions) {
             out.append("- [")
-                    .append(item.scope() == null ? "-" : item.scope())
+                    .append(scopeLabel(item.scope()))
                     .append("] ")
-                    .append(item.title() == null ? "未命名" : item.title().trim())
-                    .append("：")
-                    .append(item.body() == null ? "" : item.body().trim())
+                    .append(item.title() == null || item.title().isBlank() ? "未命名" : item.title().trim())
                     .append("\n");
         }
         out.append("\n");
         return out.toString();
+    }
+
+    static String scopeLabel(String scope) {
+        if ("PLATFORM".equals(scope)) {
+            return "平台";
+        }
+        if ("TENANT".equals(scope)) {
+            return "公司";
+        }
+        if ("PROJECT".equals(scope)) {
+            return "项目";
+        }
+        return scope == null || scope.isBlank() ? "-" : scope;
     }
 
     private static String defaultTaskTitle(Requirement requirement, String taskType, ConfirmArtifactRequest request) {
@@ -1691,19 +1727,8 @@ public class ArtifactFlowService {
             out.append("尚未读到已确认原型，请对照后续原型补全对应关系。\n\n");
         }
         out.append("## 规范与约束\n\n");
-        if (conventions == null || conventions.isEmpty()) {
-            out.append("- 使用简体中文，不要编造仓库名或分支名。\n");
-        } else {
-            for (var item : conventions) {
-                out.append("- ")
-                        .append(item.scope() == null ? "规约" : item.scope())
-                        .append(" / ")
-                        .append(item.title() == null ? "未命名" : item.title())
-                        .append("：")
-                        .append(item.body() == null ? "" : item.body())
-                        .append("\n");
-            }
-        }
+        out.append(formatConventions(conventions));
+        out.append("- 使用简体中文，不要编造仓库名或分支名。\n");
         return out.toString();
     }
 
@@ -1763,7 +1788,10 @@ public class ArtifactFlowService {
             CodingSummary coding,
             TestSummary test,
             List<String> bindingGaps,
+            List<DocumentReference> documentReferences,
             List<String> notices) {}
+
+    public record DocumentReference(String id, String scope, String kind, String title, String body) {}
 
     public record ArtifactGroupView(String name, List<ArtifactItemView> artifacts) {}
 

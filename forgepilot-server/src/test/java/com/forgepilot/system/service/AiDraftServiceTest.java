@@ -114,8 +114,49 @@ class AiDraftServiceTest {
                 .contains("规范与约束")
                 .contains("验收标准")
                 .contains("适用规约")
+                .contains("引用这些文档的层次和标题")
+                .contains("文档引用")
                 .contains("平台要求写明动机")
                 .contains("公司要求带工单号")
+                .doesNotContain("必须写入「规范与约束」")
+                .doesNotContain("web 不直接访问支付库");
+    }
+
+    @Test
+    void requirementPromptKeepsConventionsAsContextAndDoesNotAskToInlineThem() {
+        when(modelProviderPort.complete(any())).thenReturn("""
+                我们需要回答中文简体，不要 markdown 代码围栏包裹全文。必须将适用规约写入「规范与约束」。
+
+                ## 背景
+
+                增加五子棋对战。
+
+                ## 目标
+
+                两名玩家可以轮流落子。
+                """);
+        var draft = service.generate(
+                user(),
+                new GenerateDraftRequest("REQUIREMENT_ANALYSIS", "p1", "r1", null, null, "请写需求说明", null, null));
+        assertThat(draft.text())
+                .contains("## 背景")
+                .contains("增加五子棋对战")
+                .doesNotContain("我们需要回答中文简体")
+                .doesNotContain("不要 markdown 代码围栏")
+                .doesNotContain("必须将适用规约写入");
+        ArgumentCaptor<PlatformModelRequest> captor = ArgumentCaptor.forClass(PlatformModelRequest.class);
+        verify(modelProviderPort).complete(captor.capture());
+        String prompt = captor.getValue().prompt();
+        assertThat(prompt)
+                .contains("背景")
+                .contains("目标")
+                .contains("范围")
+                .contains("待确认问题")
+                .contains("平台要求写明动机")
+                .contains("公司要求带工单号")
+                .contains("不要写入草稿正文")
+                .doesNotContain("必须写入「规范与约束」")
+                .doesNotContain("包含背景、目标、范围、关键约束")
                 .doesNotContain("web 不直接访问支付库");
     }
 

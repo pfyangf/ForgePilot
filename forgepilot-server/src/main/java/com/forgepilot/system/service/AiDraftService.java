@@ -72,7 +72,12 @@ public class AiDraftService {
         if (text == null || text.isBlank()) {
             throw new ResponseStatusException(HttpStatus.BAD_GATEWAY, "模型没有返回可用文本");
         }
-        return new DraftView(request.scene().trim().toUpperCase(Locale.ROOT), text.trim(), context.providerId, context.modelId);
+        String scene = request.scene().trim().toUpperCase(Locale.ROOT);
+        String cleaned = DraftSanitizer.sanitize(scene, text);
+        if (cleaned == null || cleaned.isBlank()) {
+            throw new ResponseStatusException(HttpStatus.BAD_GATEWAY, "模型没有返回可用文本");
+        }
+        return new DraftView(scene, cleaned, context.providerId, context.modelId);
     }
 
     private Context resolve(AuthUser user, GenerateDraftRequest request) {
@@ -126,16 +131,16 @@ public class AiDraftService {
 
     private String buildPrompt(String scene, String hint, Context context) {
         StringBuilder prompt = new StringBuilder();
-        prompt.append("你是 ForgePilot 平台的研发助手。请一律使用简体中文（zh-CN）直接给出可编辑的草稿正文，不要使用日文、英文或其他语言，不要解释你在做什么，不要使用 Markdown 代码围栏包裹全文。\n");
-        appendContext(prompt, context);
+        prompt.append("你是 ForgePilot 平台的研发助手。请使用简体中文直接输出可编辑的草稿正文。不要解释过程，不要复述本提示中的任何指令、格式要求或元评论，不要对需求与项目是否匹配发表评论，不要使用 Markdown 代码围栏包裹全文。\n");
+        appendContext(prompt, scene, context);
         if (hint != null && !hint.isBlank()) {
             prompt.append("\n用户补充：\n").append(hint.trim()).append("\n");
         }
         prompt.append("\n任务：\n");
         prompt.append(switch (scene) {
-            case "REQUIREMENT_ANALYSIS" -> "根据需求正文写出需求分析草稿，包含背景、目标、范围、关键约束和待确认问题。";
+            case "REQUIREMENT_ANALYSIS" -> "根据用户提出的需求和项目上下文，写出可直接确认的需求说明，只包含：背景、目标、范围、待确认问题（必要时可补验收要点）。只写这件事本身的需求内容。不要写「规范与约束」章节，不要把平台/公司/项目规约或提交说明规则写入正文，也不要复述输出格式要求。";
             case "REQUIREMENT_REVIEW" -> "根据需求正文和分析稿写出需求评审意见，先给结论（建议通过 / 建议修改），再列要点。";
-            case "DESIGN_REWRITE" -> "根据需求、分析稿、适用规约和已有设计（如有）重写一份可直接确认的设计文档。必须使用简体中文，并包含这些章节：背景与目标、功能说明与页面结构、交互说明、技术方案、数据与校验、规范与约束、验收标准。「规范与约束」必须写入上下文中的适用规约（平台/租户/当前项目），并补充与本需求相关的界面、代码和测试规范。不要只重复需求原文，不要编造仓库名或分支名，不要把其他项目的约束搬过来。";
+            case "DESIGN_REWRITE" -> "根据需求、分析稿、适用规约和已有设计（如有）重写一份可直接确认的设计文档。必须使用简体中文，并包含这些章节：背景与目标、功能说明与页面结构、交互说明、技术方案、数据与校验、规范与约束、验收标准。「规范与约束」应引用上下文中的适用规约文档（写明层次和标题），并补充与本需求相关的界面、代码和测试约束。不要把平台/公司提交规则原文整段粘贴进正文，完整条文由页面「文档引用」展示。不要只重复需求原文，不要编造仓库名或分支名，不要把其他项目的约束搬过来。";
             case "DESIGN_REVIEW" -> "根据设计文档写出设计评审意见，先给结论，再列与需求或实现风险相关的要点。";
             case "TASK_BRIEF" -> "根据需求、分析、设计和任务标题写出任务说明：目标、实现要点、验收对照。不要编造仓库或分支名。";
             case "CODE_REVIEW" -> "根据任务说明、交付说明和已有证据写出代码审核意见：验证是否通过、变更是否对齐任务，最后给出建议结论（可通过 / 要求修改）。审核通过不会自动合并。";
@@ -144,15 +149,15 @@ public class AiDraftService {
             case "DEFECT_DESCRIPTION" -> "根据上下文写出缺陷描述：现象、复现步骤、期望结果、严重程度建议。";
             case "RELEASE_NOTES" -> "根据已验收的需求写出发布说明，简要列出变更和注意事项。";
             case "PROTOTYPE_HTML" -> "根据需求说明、适用规约和素材库，输出一份完整、可点击的单文件 HTML 原型。只输出 HTML 文档本身，不要解释过程。必须使用简体中文文案。视觉令牌为苹果科技白+蓝：页面 #F5F5F7，表面 #FFFFFF / #FAFAFC，分割线 #D2D2D7，文字 #1D1D1F / #6E6E73，主色 #007AFF，链接 #0071E3，悬停 #0A84FF。蓝色只做强调，不要把整页铺成蓝色。优先使用用户补充中列出的素材库资源（图标、标识、组件、色板）。不要编造仓库名或分支名，不要引入未提供的外部脚本。若用户给了当前稿和修改意见，请在当前稿上做增量修改后输出完整 HTML。";
-            case "VISUAL_DESIGN" -> "根据已确认的 HTML 原型、需求说明和适用规约，写一份可直接确认的「设计稿」（视觉与交互说明，不是技术方案）。必须使用简体中文，并包含：设计目标、页面结构、视觉规范（色彩、字体、间距、圆角）、组件与状态、与已确认原型的对应关系、规范与约束。规范与约束需写入上下文中的适用规约。不要只重复需求原文，不要编造仓库名或分支名，不要开始写实现代码。";
+            case "VISUAL_DESIGN" -> "根据已确认的 HTML 原型、需求说明和适用规约，写一份可直接确认的「设计稿」（视觉与交互说明，不是技术方案）。必须使用简体中文，并包含：设计目标、页面结构、视觉规范（色彩、字体、间距、圆角）、组件与状态、与已确认原型的对应关系、规范与约束。「规范与约束」应引用适用规约文档的层次和标题，并补充与本需求相关的视觉约束。不要把平台/公司提交规则原文整段粘贴进正文。不要只重复需求原文，不要编造仓库名或分支名，不要开始写实现代码。";
             default -> throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "不支持的生成场景：" + scene);
         });
         return prompt.toString();
     }
 
-    private void appendContext(StringBuilder prompt, Context context) {
+    private void appendContext(StringBuilder prompt, String scene, Context context) {
         prompt.append("项目：").append(context.project.getName()).append("\n");
-        appendConventions(prompt, context.project);
+        appendConventions(prompt, scene, context.project);
         if (context.requirement != null) {
             Requirement requirement = context.requirement;
             prompt.append("需求编号：")
@@ -255,7 +260,7 @@ public class AiDraftService {
         body.append(title).append("：\n").append(value.trim());
     }
 
-    private void appendConventions(StringBuilder prompt, Project project) {
+    private void appendConventions(StringBuilder prompt, String scene, Project project) {
         if (project == null || guidanceService == null) {
             return;
         }
@@ -274,7 +279,17 @@ public class AiDraftService {
                     .append(item.body() == null ? "" : item.body().trim())
                     .append("\n");
         }
-        appendBlock(prompt, "适用规约（必须写入「规范与约束」，仅限当前项目合成结果）", body.toString());
+        appendBlock(prompt, conventionBlockTitle(scene), body.toString());
+    }
+
+    static String conventionBlockTitle(String scene) {
+        if (DraftSanitizer.isRequirementScene(scene)) {
+            return "适用规约（仅作生成时的参考上下文，不要写入草稿正文，不要单独写「规范与约束」章节，也不要复述平台/公司提交规则原文）";
+        }
+        if ("DESIGN_REWRITE".equals(scene) || "VISUAL_DESIGN".equals(scene)) {
+            return "适用规约（请在「规范与约束」中引用这些文档的层次和标题，并补充与本需求相关的约束。不要把平台/公司提交规则原文整段粘贴进正文，完整条文由页面「文档引用」展示）";
+        }
+        return "适用规约（仅作参考上下文，不要把提交规则原文整段粘贴进草稿，完整条文由页面「文档引用」展示）";
     }
 
     private static void appendBlock(StringBuilder prompt, String title, String body) {

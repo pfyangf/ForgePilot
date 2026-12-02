@@ -218,12 +218,33 @@ class ArtifactFlowServiceTest {
                 "模型接口没有返回可用文本");
         assertThat(body)
                 .contains("## 规范与约束")
-                .contains("平台要求写明动机")
-                .contains("公司要求带工单号")
+                .contains("文档引用")
+                .contains("[平台] 提交说明")
+                .contains("[公司] 提交说明")
                 .contains("## 验收标准")
                 .contains("本地整理的草稿")
+                .doesNotContain("平台要求写明动机")
+                .doesNotContain("公司要求带工单号")
                 .doesNotContain("web 不直接访问支付库");
         assertThat(body.length()).isGreaterThan(req.getDescription().length() * 3);
+    }
+
+    @Test
+    void boardExposesScopedDocumentReferencesWithoutInliningConventionBodies() {
+        var board = service.board(user, REQ);
+        assertThat(board.documentReferences())
+                .extracting(ArtifactFlowService.DocumentReference::id)
+                .containsExactly("g1", "g2");
+        assertThat(board.documentReferences())
+                .extracting(ArtifactFlowService.DocumentReference::scope, ArtifactFlowService.DocumentReference::title)
+                .containsExactly(
+                        org.assertj.core.groups.Tuple.tuple("PLATFORM", "提交说明"),
+                        org.assertj.core.groups.Tuple.tuple("TENANT", "提交说明"));
+        assertThat(board.documentReferences())
+                .extracting(ArtifactFlowService.DocumentReference::body)
+                .containsExactly("平台要求写明动机", "公司要求带工单号");
+        assertThat(board.documentReferences())
+                .noneMatch(item -> item.body() != null && item.body().contains("支付库"));
     }
 
     @Test

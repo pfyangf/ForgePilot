@@ -506,7 +506,7 @@ async function startRequirement() {
     try {
       await apiFetch(`/api/v1/requirements/${created.id}/artifacts/${createForm.value.sceneKey === 'BUGFIX' ? 'DEFECT' : 'REQUIREMENT'}/generate`, {
         method: 'POST',
-        body: JSON.stringify({ instruction: '请根据用户填写的标题和描述，生成结构清楚、可直接确认的说明。' }),
+        body: JSON.stringify({ instruction: '请根据用户填写的标题和描述，生成结构清楚、可直接确认的需求说明。只写背景、目标、范围和待确认问题等需求内容，不要写入平台/公司/项目规约，也不要写「规范与约束」章节。' }),
       })
     } catch {
       /* 模型不可用时保留用户描述作为初稿，不假装已经生成完成 */

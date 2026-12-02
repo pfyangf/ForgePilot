@@ -129,7 +129,7 @@ public class GuidanceService {
                 projectId,
                 project.getTenantId(),
                 composed.stream()
-                        .map(c -> new EffectiveItem(c.scope(), c.title(), c.body(), findId(items, c)))
+                        .map(c -> toEffective(items, c))
                         .toList());
     }
 
@@ -143,7 +143,7 @@ public class GuidanceService {
         }
         List<GuidanceItem> items = loadForComposition(tenantId, projectId);
         return ConventionComposer.forDraft(toComposerItems(items)).stream()
-                .map(c -> new EffectiveItem(c.scope(), c.title(), c.body(), findId(items, c)))
+                .map(c -> toEffective(items, c))
                 .toList();
     }
 
@@ -276,7 +276,19 @@ public class GuidanceService {
         items.addAll(guidanceItemMapper.selectList(new LambdaQueryWrapper<GuidanceItem>()
                 .eq(GuidanceItem::getScope, "PROJECT")
                 .eq(GuidanceItem::getProjectId, projectId)));
-        return items;
+        return items.stream().filter(item -> inCompositionScope(item, tenantId, projectId)).toList();
+    }
+
+    static boolean inCompositionScope(GuidanceItem item, String tenantId, String projectId) {
+        if (item == null || item.getScope() == null) {
+            return false;
+        }
+        return switch (item.getScope()) {
+            case "PLATFORM" -> true;
+            case "TENANT" -> tenantId != null && tenantId.equals(item.getTenantId());
+            case "PROJECT" -> projectId != null && projectId.equals(item.getProjectId());
+            default -> false;
+        };
     }
 
     private void authorizeWrite(AuthUser user, String scope, String projectId) {
@@ -360,6 +372,15 @@ public class GuidanceService {
                 .toList();
     }
 
+    private EffectiveItem toEffective(List<GuidanceItem> items, ConventionItem composed) {
+        return new EffectiveItem(
+                composed.scope(),
+                composed.title(),
+                composed.body(),
+                findId(items, composed),
+                composed.kind());
+    }
+
     private String findId(List<GuidanceItem> items, ConventionItem composed) {
         return items.stream()
                 .filter(i -> composed.scope().equals(i.getScope()) && composed.title().equals(i.getTitle()))
@@ -440,7 +461,10 @@ public class GuidanceService {
             String contentHash) {
     }
 
-    public record EffectiveItem(String scope, String title, String body, String guidanceItemId) {
+    public record EffectiveItem(String scope, String title, String body, String guidanceItemId, String kind) {
+        public EffectiveItem(String scope, String title, String body, String guidanceItemId) {
+            this(scope, title, body, guidanceItemId, null);
+        }
     }
 
     public record EffectiveConventions(String projectId, String tenantId, List<EffectiveItem> items) {

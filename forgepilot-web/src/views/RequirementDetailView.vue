@@ -76,6 +76,8 @@
         <span class="fp-bind-chip">发布到 {{ board.scene.releaseTargetBranch }}</span>
       </div>
 
+      <div class="fp-artifact-layout" :class="{ 'is-stacked': isPrototype || isCoding || isTest || isRelease }">
+      <div class="fp-artifact-main">
       <PrototypeWorkbench
         v-if="isPrototype && focused"
         :requirement-id="id"
@@ -130,6 +132,26 @@
         />
         <div v-else class="fp-markdown-body" v-html="previewHtml"></div>
       </div>
+      </div>
+      <aside v-if="documentReferences.length" class="fp-doc-refs">
+        <h2 class="fp-doc-refs__title">文档引用</h2>
+        <p class="fp-doc-refs__hint">适用的平台、公司和本项目规约。生成时会作为上下文，但不写入需求说明正文。</p>
+        <button
+          v-for="item in documentReferences"
+          :key="item.id || `${item.scope}-${item.title}`"
+          type="button"
+          class="fp-doc-ref"
+          @click="openDocumentReference(item)"
+        >
+          <div class="fp-doc-ref__tags">
+            <span class="fp-doc-ref__tag" :class="scopeTagClass(item.scope)">{{ referenceScopeLabel(item.scope) }}</span>
+            <span class="fp-doc-ref__tag is-kind">{{ referenceKindLabel(item.kind) }}</span>
+          </div>
+          <div class="fp-doc-ref__title">{{ item.title }}</div>
+          <p v-if="referenceExcerpt(item.body)" class="fp-doc-ref__excerpt">{{ referenceExcerpt(item.body) }}</p>
+        </button>
+      </aside>
+      </div>
     </el-card>
 
     <div v-if="showActionBar && !isPrototype" class="fp-artifact-bar">
@@ -171,6 +193,13 @@ import FlowBoard from '@/components/FlowBoard.vue'
 import PrototypeWorkbench from '@/components/PrototypeWorkbench.vue'
 import { apiFetch } from '@/api/http'
 import { confirmLabel, sceneName, type ArtifactKey } from '@/domain/artifacts'
+import {
+  guidanceItemPath,
+  referenceExcerpt,
+  referenceKindLabel,
+  referenceScopeLabel,
+  type DocumentReference,
+} from '@/domain/documentReferences'
 import { statusTone } from '@/domain/labels'
 
 marked.setOptions({ gfm: true, breaks: true })
@@ -225,6 +254,7 @@ interface ArtifactBoard {
   sceneKey: string
   currentArtifactKey: string
   bindingGaps: string[]
+  documentReferences?: DocumentReference[]
   notices?: string[]
   scene?: {
     name: string
@@ -276,6 +306,21 @@ const isPrototype = computed(() => focused.value?.key === 'PROTOTYPE')
 const showActionBar = computed(() => Boolean(focused.value && (focused.value.confirmable || focused.value.editable)))
 const sceneLabel = computed(() => sceneName(board.value?.sceneKey))
 const previewHtml = computed(() => DOMPurify.sanitize(marked.parse(editBody.value || focused.value?.body || '') as string))
+const documentReferences = computed(() => board.value?.documentReferences || [])
+
+function scopeTagClass(scope: string) {
+  if (scope === 'PLATFORM') return 'is-platform'
+  if (scope === 'PROJECT') return 'is-project'
+  return 'is-tenant'
+}
+
+function openDocumentReference(item: DocumentReference) {
+  if (!item.id) {
+    ElMessage.warning('这条规约还没有可打开的原文')
+    return
+  }
+  void router.push(guidanceItemPath(item.id, projectId.value))
+}
 
 function statusToneClass(status: string) {
   const tone = statusTone(status)

@@ -133,6 +133,7 @@
 
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref } from 'vue'
+import { useRoute } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Upload } from '@element-plus/icons-vue'
 import DOMPurify from 'dompurify'
@@ -154,6 +155,7 @@ interface ProjectRow {
   name: string
 }
 
+const route = useRoute()
 const scope = ref('ALL')
 const projectId = ref('')
 const projects = ref<ProjectRow[]>([])
@@ -328,6 +330,34 @@ async function loadProjects() {
   }
 }
 
+function queryItemId() {
+  return typeof route.query.item === 'string' ? route.query.item : ''
+}
+
+function queryProjectId() {
+  return typeof route.query.projectId === 'string' ? route.query.projectId : ''
+}
+
+async function selectById(id: string) {
+  const existing = rows.value.find((row) => row.id === id)
+  if (existing) {
+    selectedId.value = existing.id
+    applyRow(existing)
+    return true
+  }
+  try {
+    const row = await apiFetch<GuidanceRow>(`/api/v1/guidance/${id}`)
+    if (!rows.value.some((item) => item.id === row.id)) {
+      rows.value = [row, ...rows.value]
+    }
+    selectedId.value = row.id
+    applyRow(row)
+    return true
+  } catch {
+    return false
+  }
+}
+
 async function load() {
   loading.value = true
   error.value = ''
@@ -337,12 +367,9 @@ async function load() {
     if (projectId.value) params.set('projectId', projectId.value)
     rows.value = await apiFetch<GuidanceRow[]>(`/api/v1/guidance?${params.toString()}`)
     if (isCreating.value) return
-    if (selectedId.value) {
-      const still = rows.value.find((row) => row.id === selectedId.value)
-      if (still) {
-        applyRow(still)
-        return
-      }
+    const preferredId = queryItemId() || selectedId.value
+    if (preferredId && (await selectById(preferredId))) {
+      return
     }
     if (rows.value.length) {
       selectedId.value = rows.value[0].id
@@ -427,6 +454,10 @@ async function save() {
 
 onMounted(async () => {
   await loadProjects()
+  const fromQuery = queryProjectId()
+  if (fromQuery) {
+    projectId.value = fromQuery
+  }
   await load()
 })
 </script>
