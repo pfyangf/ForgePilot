@@ -1162,7 +1162,7 @@ public class ArtifactFlowService {
         }
         return switch (key) {
             case SceneCatalog.REQUIREMENT, SceneCatalog.DEFECT -> "系统已按场景生成说明。确认即可进入下一环节；要改就直接改原文，或在下面写一句修改意见。";
-            case SceneCatalog.PROTOTYPE -> "确认原型图后将进入设计稿，不会开始编码，也不会自动合并。可用对话继续改，或直接编辑 HTML。";
+            case SceneCatalog.PROTOTYPE -> "确认原型图后将进入设计稿，不会开始编码，也不会自动合并。可在画布上微调，或用对话继续改。";
             case SceneCatalog.VISUAL_DESIGN -> "确认设计稿后将进入设计文档，不会开始编码。";
             case SceneCatalog.DESIGN -> "确认后将按项目已绑定的工具和仓库自动开始编码，不用再单独创建任务。";
             case SceneCatalog.CODING_PR, SceneCatalog.FIX_PR -> "编码完成后会出现 Draft PR。确认不会自动合并。";
@@ -1176,7 +1176,7 @@ public class ArtifactFlowService {
     private static String defaultGenerateHint(String key) {
         return switch (key) {
             case SceneCatalog.DESIGN -> "请根据需求说明和适用规约写一份可直接确认的设计文档，必须包含：背景与目标、功能说明与页面结构、交互说明、技术方案、数据与校验、规范与约束、验收标准。「规范与约束」应引用适用的平台/租户/本项目规约文档（写明层次和标题），并补充与本需求相关的界面、代码和测试约束。不要把提交规则原文整段粘贴进正文。不要只重复需求原文，不要编造仓库或分支名。";
-            case SceneCatalog.PROTOTYPE -> "请根据需求说明和素材库输出一份完整可点击的单文件 HTML 原型。使用苹果科技白+蓝，蓝色只做强调。不要编造仓库或分支名。";
+            case SceneCatalog.PROTOTYPE -> "请根据需求说明和素材库输出一份完整、可直接点击操作的单文件 HTML 界面原型，必须是真实界面而不是需求说明或设计文档。使用苹果科技白+蓝，蓝色只做强调。棋盘、按钮、输入、列表等都要实际渲染出来，禁止用省略号、...board...、此处为棋盘或纯文字段落代替界面。例如五子棋必须画出可见的 15×15 棋盘格子、当前行棋方和重开/悔棋，点击格子能落子。脚本写在 script 标签里并用事件监听，不要用内联 onclick。不要编造仓库或分支名。";
             case SceneCatalog.VISUAL_DESIGN -> "请根据已确认的原型、需求说明和适用规约写一份可直接确认的设计稿，包含设计目标、页面结构、视觉规范、组件与状态、与原型的对应关系和规范与约束。「规范与约束」应引用适用规约文档的层次和标题，不要把提交规则原文整段粘贴进正文。不要编造仓库或分支名。";
             case SceneCatalog.DEFECT -> "请把缺陷现象、复现步骤和期望结果写清楚，便于直接开始修复。";
             default -> "请根据用户填写的标题和描述，生成结构清楚、可直接确认的需求说明。只写背景、目标、范围和待确认问题等需求内容，不要写入平台/公司/项目规约，也不要写「规范与约束」章节。";
@@ -1546,7 +1546,7 @@ public class ArtifactFlowService {
                         requirement,
                         SceneCatalog.PROTOTYPE,
                         "system",
-                        "已根据需求说明生成第 1 版原型图，可继续用对话修改。",
+                        "已根据需求说明在画布中生成第 1 版原型，可预览操作、用对话修改，或在画布上微调。",
                         1);
             }
         } else if (SceneCatalog.VISUAL_DESIGN.equals(toKey)) {
@@ -1984,7 +1984,7 @@ public class ArtifactFlowService {
             return;
         }
         persistVersion(user, requirement, SceneCatalog.PROTOTYPE, generated.text(), "text/html", "MODEL", null);
-        appendMessage(user, requirement, SceneCatalog.PROTOTYPE, "system", "已根据需求说明生成第 1 版原型图，可继续用对话修改。", 1);
+        appendMessage(user, requirement, SceneCatalog.PROTOTYPE, "system", "已根据需求说明在画布中生成第 1 版原型，可预览操作、用对话修改，或在画布上微调。", 1);
     }
 
     private void ensureVisualDesignDraft(AuthUser user, Requirement requirement, List<String> notices) {
@@ -2020,6 +2020,9 @@ public class ArtifactFlowService {
             String html = PrototypeHtml.extractHtml(generated.text());
             if (!notBlank(html)) {
                 return GeneratedText.failed("模型没有返回可用的 HTML 原型");
+            }
+            if (PrototypeHtml.shouldRejectAsNonUi(html)) {
+                return GeneratedText.failed("模型返回的是说明文档或占位草稿，而不是可操作的界面");
             }
             return GeneratedText.ok(html);
         }

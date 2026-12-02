@@ -300,6 +300,46 @@ class ArtifactFlowServiceTest {
     }
 
     @Test
+    void confirmRequirementRejectsDocumentLikePrototypeAndStaysOnSpec() {
+        when(requirementService.confirmAnalysis(eq(user), eq(REQ), any(ConfirmAnalysisRequest.class)))
+                .thenAnswer(advance("待需求评审"));
+        when(lifecycleService.reviewRequirement(eq(user), eq(REQ), any(ReviewDecisionRequest.class)))
+                .thenAnswer(advance("设计中"));
+        when(aiDraftService.generate(eq(user), any(GenerateDraftRequest.class)))
+                .thenReturn(new DraftView(
+                        "PROTOTYPE_HTML",
+                        "<!DOCTYPE html><html><body><h1>五子棋对战</h1><p>15 × 15本地双人同屏黑棋先行</p><p>规则说明：……</p><p>...board...</p></body></html>",
+                        "prov-1",
+                        "model-1"));
+        requirement.setTitle("五子棋对战");
+        requirement.setDescription("本地双人同屏对战，黑棋先行。");
+
+        var result = service.confirm(
+                user,
+                REQ,
+                "REQUIREMENT",
+                new ConfirmArtifactRequest("需求说明", requirement.getDescription(), null, List.of("实现页面"), null, null, null));
+        assertThat(result.board().currentArtifactKey()).isEqualTo("REQUIREMENT");
+        assertThat(artifacts).isEmpty();
+
+        service.processJob(jobs.get(0).getId());
+
+        verify(lifecycleService, never()).reviewRequirement(any(), any(), any());
+        verify(taskService, never()).create(any(), any(), any());
+        var failed = service.board(user, REQ);
+        assertThat(failed.currentArtifactKey()).isEqualTo("REQUIREMENT");
+        assertThat(requirement.getStatus()).isEqualTo("待需求评审");
+        assertThat(failed.generation()).isNotNull();
+        assertThat(failed.generation().status()).isEqualTo("FAILED");
+        assertThat(failed.generation().error()).contains("说明文档或占位草稿");
+        assertThat(failed.generation().error()).doesNotContain("...board...");
+        assertThat(failed.current().confirmable()).isTrue();
+        assertThat(failed.current().confirmLabel()).contains("重试生成原型图");
+        assertThat(jobs.get(0).getStatus()).isEqualTo("FAILED");
+        assertThat(artifacts).isEmpty();
+    }
+
+    @Test
     void fallbackDesignIncludesConventionsAndIsNotAMereEcho() {
         Requirement req = requirement("设计中", "FEATURE");
         req.setTitle("九九乘法表改造");

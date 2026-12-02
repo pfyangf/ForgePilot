@@ -52,6 +52,43 @@ class PrototypeHtmlTest {
         assertThat(inserted.html()).contains("写入");
     }
 
+    @Test
+    void boardGameFallbackRendersPlayableGridInsteadOfSpecText() {
+        Requirement requirement = new Requirement();
+        requirement.setTitle("五子棋对战");
+        requirement.setDescription("15×15 本地双人同屏，黑棋先行，先连成五子获胜。请写清规则。");
+        String html = PrototypeHtml.fallback(requirement, List.of(), "模型返回了说明文档");
+        assertThat(html)
+                .contains("本地整理的可点击草稿")
+                .contains("模型返回了说明文档")
+                .contains("data-page=\"board\"")
+                .contains("id=\"board\"")
+                .contains("data-row=\"14\"")
+                .contains("data-col=\"14\"")
+                .contains("id=\"restart\"")
+                .doesNotContain("...board...")
+                .doesNotContain("请写清规则");
+        assertThat(html.split("class=\"cell\"", -1).length - 1).isEqualTo(225);
+        assertThat(PrototypeHtml.isBoardGame(requirement)).isTrue();
+    }
+
+    @Test
+    void shouldRejectDocumentLikePlaceholderPrototype() {
+        String dump = """
+                <!DOCTYPE html><html><body>
+                <h1>五子棋对战</h1>
+                <p>15 × 15本地双人同屏黑棋先行</p>
+                <p>规则说明：双方轮流落子，先连成五子者获胜。</p>
+                <p>...board...</p>
+                <p>……</p>
+                </body></html>
+                """;
+        assertThat(PrototypeHtml.shouldRejectAsNonUi(dump)).isTrue();
+        assertThat(PrototypeHtml.shouldRejectAsNonUi("<!DOCTYPE html><html><body><h1>人事原型</h1></body></html>"))
+                .isFalse();
+        assertThat(PrototypeHtml.extractHtml(dump)).contains("...board...");
+    }
+
     private static AssetLibraryItem color(String name, String value) {
         AssetLibraryItem item = new AssetLibraryItem();
         item.setKind("COLOR");

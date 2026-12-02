@@ -13,23 +13,28 @@
         <div class="fp-proto__pane-head">
           <div class="fp-proto__tabs">
             <button type="button" :class="{ 'is-active': leftTab === 'pages' }" @click="leftTab = 'pages'">页面</button>
+            <button type="button" :class="{ 'is-active': leftTab === 'blocks' }" @click="leftTab = 'blocks'">组件</button>
             <button type="button" :class="{ 'is-active': leftTab === 'assets' }" @click="leftTab = 'assets'">素材库</button>
           </div>
         </div>
-        <div v-if="leftTab === 'pages'" class="fp-proto__scroll">
+        <div v-show="leftTab === 'pages'" class="fp-proto__scroll">
           <button
             v-for="page in pages"
             :key="page.id"
             type="button"
             class="fp-proto__page"
             :class="{ 'is-active': activePage === page.id }"
-            @click="activePage = page.id"
+            @click="selectPage(page.id)"
           >
             {{ page.label }}
           </button>
           <p v-if="!pages.length" class="hint">还没有识别到页面分区。</p>
         </div>
-        <div v-else class="fp-proto__scroll">
+        <div v-show="leftTab === 'blocks'" class="fp-proto__scroll">
+          <p class="hint" style="margin-top: 0">把基础组件拖到中间画布里，再保存为一版。确认后仍只进入设计稿。</p>
+          <div ref="blocksHost" class="fp-proto__blocks"></div>
+        </div>
+        <div v-show="leftTab === 'assets'" class="fp-proto__scroll">
           <p class="hint" style="margin-top: 0">生成和修改会优先使用这些素材。点击即可写入当前原型；图片会以内嵌方式放入预览。</p>
           <section v-for="group in assetGroups" :key="group.kind" class="fp-proto__asset-group">
             <h4>{{ group.label }}</h4>
@@ -64,24 +69,47 @@
       <section class="fp-proto__preview">
         <div class="fp-proto__pane-head">
           <div>
-            <div class="fp-proto__kicker">预览</div>
+            <div class="fp-proto__kicker">{{ midMode === 'canvas' && showingCurrent ? '画布' : midMode === 'source' ? '源码' : '预览' }}</div>
             <div class="fp-proto__title">第{{ viewingVersion || workbench?.currentVersionNo || 1 }}版</div>
           </div>
-          <div class="fp-proto__versions">
-            <button
-              v-for="version in versions"
-              :key="version.versionNo"
-              type="button"
-              :class="{ 'is-active': viewingVersion === version.versionNo }"
-              @click="viewingVersion = version.versionNo"
-            >
-              第{{ version.versionNo }}版
-            </button>
+          <div class="fp-proto__head-actions">
+            <div class="fp-proto__tabs">
+              <button
+                type="button"
+                :class="{ 'is-active': midMode === 'canvas' }"
+                :disabled="!showingCurrent"
+                @click="midMode = 'canvas'"
+              >
+                画布编辑
+              </button>
+              <button type="button" :class="{ 'is-active': midMode === 'preview' }" @click="midMode = 'preview'">可点击预览</button>
+            </div>
+            <div class="fp-proto__versions">
+              <button
+                v-for="version in versions"
+                :key="version.versionNo"
+                type="button"
+                :class="{ 'is-active': viewingVersion === version.versionNo }"
+                @click="viewVersion(version.versionNo)"
+              >
+                第{{ version.versionNo }}版
+              </button>
+            </div>
           </div>
         </div>
-        <div v-if="editing" class="fp-proto__editor">
+        <div v-if="midMode === 'source' && showingCurrent" class="fp-proto__editor">
           <el-input v-model="editHtml" type="textarea" :autosize="{ minRows: 16, maxRows: 32 }" />
         </div>
+        <PrototypeCanvasEditor
+          v-else-if="midMode === 'canvas' && showingCurrent && current"
+          ref="canvasEditor"
+          :html="canvasHtml"
+          :assets="assets"
+          :blocks-host="blocksHost"
+          :active-page="activePage"
+          @change="onCanvasChange"
+          @dirty="canvasDirty = $event"
+        />
         <iframe
           v-else
           class="fp-proto__frame"
@@ -112,7 +140,7 @@
             type="textarea"
             :rows="3"
             :disabled="!current || busy"
-            placeholder="例如：用素材库里的乘法表组件和品牌蓝"
+            placeholder="例如：把棋盘再画清楚一点，并加上悔棋"
             @keydown.enter.exact.prevent="revise"
           />
           <el-button type="primary" :disabled="!current || !draft.trim()" :loading="revising" @click="revise">发送并更新原型</el-button>
@@ -121,10 +149,13 @@
     </div>
 
     <div class="fp-artifact-bar">
-      <el-button :disabled="!current" :type="editing ? 'success' : 'default'" :loading="saving" @click="toggleEdit">
-        {{ editing ? '完成编辑' : '直接编辑' }}
+      <el-button v-if="showingCurrent && midMode === 'canvas'" :disabled="!current || !canvasDirty" :loading="saving" @click="saveCanvas">
+        保存画布
       </el-button>
-      <span class="hint" style="flex: 1; margin: 0">确认后将进入设计稿，不会开始编码。</span>
+      <el-button :disabled="!current" :type="midMode === 'source' ? 'success' : 'default'" :loading="saving" @click="toggleEdit">
+        {{ midMode === 'source' ? '完成编辑' : '编辑源码' }}
+      </el-button>
+      <span class="hint" style="flex: 1; margin: 0">确认后将进入设计稿，不会开始编码。历史版本只可预览；回到当前版才能在画布上改。</span>
       <el-button v-if="current && item.confirmable" type="primary" :loading="confirming" @click="confirm">
         {{ item.confirmLabel || '确认原型图，进入设计稿' }}
       </el-button>
@@ -136,6 +167,7 @@
 import { computed, onMounted, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import { apiFetch } from '@/api/http'
+import PrototypeCanvasEditor from '@/components/PrototypeCanvasEditor.vue'
 
 interface ArtifactVersion {
   versionNo: number
@@ -206,10 +238,10 @@ const emit = defineEmits<{
   updated: [payload: { board: any; notices?: string[] }]
 }>()
 
-const leftTab = ref<'pages' | 'assets'>('pages')
+const leftTab = ref<'pages' | 'blocks' | 'assets'>('pages')
+const midMode = ref<'canvas' | 'preview' | 'source'>('canvas')
 const activePage = ref('')
 const viewingVersion = ref<number | null>(null)
-const editing = ref(false)
 const editHtml = ref('')
 const draft = ref('')
 const assets = ref<AssetItem[]>([])
@@ -218,7 +250,11 @@ const uploading = ref(false)
 const revising = ref(false)
 const saving = ref(false)
 const confirming = ref(false)
+const canvasDirty = ref(false)
+const canvasHtml = ref('')
 const fileInput = ref<HTMLInputElement | null>(null)
+const blocksHost = ref<HTMLElement | null>(null)
+const canvasEditor = ref<{ currentHtml: () => string } | null>(null)
 
 const workbench = computed(() => props.item.workbench || null)
 const versions = computed(() => workbench.value?.versions || [])
@@ -226,14 +262,20 @@ const messages = computed(() => workbench.value?.messages || [])
 const pages = computed(() => workbench.value?.pages || [{ id: 'main', label: '主页面' }])
 const current = computed(() => Boolean(workbench.value?.html || props.item.body))
 const busy = computed(() => revising.value || saving.value || confirming.value || uploading.value)
+const showingCurrent = computed(() => {
+  const currentNo = workbench.value?.currentVersionNo
+  return viewingVersion.value == null || currentNo == null || viewingVersion.value === currentNo
+})
 
 const previewHtml = computed(() => {
-  if (viewingVersion.value != null) {
+  if (!showingCurrent.value && viewingVersion.value != null) {
     const match = versions.value.find((item) => item.versionNo === viewingVersion.value)
     if (match?.body) return match.body
   }
-  return workbench.value?.html || props.item.body || ''
+  return canvasHtml.value || workbench.value?.html || props.item.body || ''
 })
+
+const currentHtml = computed(() => canvasHtml.value || workbench.value?.html || props.item.body || '')
 
 const assetGroups = computed(() => {
   const labels: Record<string, string> = {
@@ -258,6 +300,21 @@ function isSvg(value?: string | null) {
   return Boolean(value && value.trim().startsWith('<svg'))
 }
 
+function selectPage(id: string) {
+  activePage.value = id
+}
+
+function viewVersion(versionNo: number) {
+  viewingVersion.value = versionNo
+  if (versionNo !== workbench.value?.currentVersionNo) {
+    midMode.value = 'preview'
+  }
+}
+
+function onCanvasChange(html: string) {
+  canvasHtml.value = html
+}
+
 async function loadAssets() {
   if (!props.projectId) return
   loadingAssets.value = true
@@ -273,6 +330,9 @@ async function loadAssets() {
 
 async function insertAsset(asset: AssetItem) {
   try {
+    if (canvasDirty.value) {
+      await saveCanvas()
+    }
     const result = await apiFetch<BoardPayload>(`/api/v1/requirements/${props.requirementId}/artifacts/PROTOTYPE/insert-asset`, {
       method: 'POST',
       body: JSON.stringify({ assetId: asset.id }),
@@ -309,6 +369,11 @@ async function onUpload(event: Event) {
   }
 }
 
+function bodyForRequest() {
+  if (midMode.value === 'source') return editHtml.value
+  return canvasEditor.value?.currentHtml() || currentHtml.value
+}
+
 async function revise() {
   const text = draft.value.trim()
   if (!text) {
@@ -319,9 +384,10 @@ async function revise() {
   try {
     const result = await apiFetch<BoardPayload>(`/api/v1/requirements/${props.requirementId}/artifacts/PROTOTYPE/revise`, {
       method: 'POST',
-      body: JSON.stringify({ instruction: text, body: workbench.value?.html || props.item.body }),
+      body: JSON.stringify({ instruction: text, body: bodyForRequest() }),
     })
     draft.value = ''
+    canvasDirty.value = false
     emit('updated', result)
     ElMessage.success(result.notices?.[0] || '原型已按意见更新')
   } catch (err) {
@@ -331,37 +397,43 @@ async function revise() {
   }
 }
 
+async function saveCanvas() {
+  saving.value = true
+  try {
+    const result = await apiFetch<BoardPayload>(`/api/v1/requirements/${props.requirementId}/artifacts/PROTOTYPE/save`, {
+      method: 'POST',
+      body: JSON.stringify({ body: bodyForRequest() }),
+    })
+    canvasDirty.value = false
+    midMode.value = midMode.value === 'source' ? 'canvas' : midMode.value
+    emit('updated', result)
+    ElMessage.success(result.notices?.[0] || '已保存画布')
+  } catch (err) {
+    ElMessage.error(err instanceof Error ? err.message : '保存失败')
+  } finally {
+    saving.value = false
+  }
+}
+
 async function toggleEdit() {
-  if (editing.value) {
-    saving.value = true
-    try {
-      const result = await apiFetch<BoardPayload>(`/api/v1/requirements/${props.requirementId}/artifacts/PROTOTYPE/save`, {
-        method: 'POST',
-        body: JSON.stringify({ body: editHtml.value }),
-      })
-      editing.value = false
-      emit('updated', result)
-      ElMessage.success(result.notices?.[0] || '已保存你在原稿上的修改')
-    } catch (err) {
-      ElMessage.error(err instanceof Error ? err.message : '保存失败')
-    } finally {
-      saving.value = false
-    }
+  if (midMode.value === 'source') {
+    await saveCanvas()
+    midMode.value = 'canvas'
     return
   }
-  editHtml.value = workbench.value?.html || props.item.body || ''
-  editing.value = true
+  editHtml.value = bodyForRequest()
+  midMode.value = 'source'
 }
 
 async function confirm() {
-  if (editing.value) {
-    await toggleEdit()
+  if (midMode.value === 'source' || canvasDirty.value) {
+    await saveCanvas()
   }
   confirming.value = true
   try {
     const result = await apiFetch<BoardPayload>(`/api/v1/requirements/${props.requirementId}/artifacts/PROTOTYPE/confirm`, {
       method: 'POST',
-      body: JSON.stringify({ body: workbench.value?.html || props.item.body }),
+      body: JSON.stringify({ body: bodyForRequest() }),
     })
     emit('updated', result)
     ElMessage.success(result.notices?.[0] || '原型图已确认，进入设计稿')
@@ -376,6 +448,18 @@ watch(
   () => workbench.value?.currentVersionNo,
   (value) => {
     viewingVersion.value = value ?? null
+  },
+  { immediate: true },
+)
+
+watch(
+  () => workbench.value?.html || props.item.body,
+  (value) => {
+    canvasHtml.value = value || ''
+    canvasDirty.value = false
+    if (showingCurrent.value && midMode.value !== 'source' && midMode.value !== 'preview') {
+      midMode.value = 'canvas'
+    }
   },
   { immediate: true },
 )

@@ -5,3 +5,8 @@ declare module '*.vue' {
   const component: DefineComponent<object, object, unknown>
   export default component
 }
+
+declare module 'grapesjs/locale/zh.js' {
+  const messages: Record<string, unknown>
+  export default messages
+}
