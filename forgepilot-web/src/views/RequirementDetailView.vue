@@ -1,5 +1,6 @@
 <template>
   <div v-if="board" class="fp-artifact-page" :class="{ 'is-prototype': isPrototype }" v-loading="loading">
+    <div class="fp-artifact-chrome">
     <div class="fp-crumb">
       <button type="button" @click="router.push('/')">返回</button>
       <span>/</span>
@@ -96,6 +97,8 @@
       :generation-failed-key="generationFailed ? board.generation?.toArtifactKey : ''"
       @select="onSelectArtifact"
     />
+
+    </div>
 
     <el-card class="block" shadow="never">
       <template #header>
