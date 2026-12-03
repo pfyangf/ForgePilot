@@ -2318,6 +2318,7 @@ public class ArtifactFlowService {
             if (!notBlank(html)) {
                 return GeneratedText.failed("模型没有返回可用的 HTML 原型");
             }
+            html = PrototypeHtml.materializePlayableBoard(html, requirement);
             if (PrototypeHtml.shouldRejectAsNonUi(html, requirement)) {
                 return GeneratedText.failed("模型返回的是说明文档或占位草稿，而不是可操作的界面");
             }

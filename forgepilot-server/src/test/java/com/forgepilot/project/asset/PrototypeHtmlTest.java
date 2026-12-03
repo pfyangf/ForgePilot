@@ -102,6 +102,44 @@ class PrototypeHtmlTest {
                 .isTrue();
     }
 
+    @Test
+    void materializePlayableBoardWritesCellsFromScriptBuiltGrid() {
+        Requirement gomoku = new Requirement();
+        gomoku.setTitle("五子棋对战");
+        gomoku.setDescription("15×15 本地双人同屏，黑棋先行。");
+        String raw = """
+                <!DOCTYPE html><html><body>
+                <h1>五子棋 · 本地双人对战</h1>
+                <button type="button" id="undoBtn">悔棋</button>
+                <button type="button" id="restartBtn">重新开始</button>
+                <div id="board" class="board" role="grid" aria-label="15乘15五子棋棋盘"></div>
+                <script>
+                  const SIZE = 15;
+                  const boardEl = document.getElementById('board');
+                  boardEl.innerHTML = '';
+                  for (let r = 0; r < SIZE; r++) {
+                    for (let c = 0; c < SIZE; c++) {
+                      const cell = document.createElement('button');
+                      cell.className = 'cell';
+                      cell.dataset.row = String(r);
+                      cell.dataset.col = String(c);
+                      boardEl.appendChild(cell);
+                    }
+                  }
+                </script>
+                </body></html>
+                """;
+        assertThat(PrototypeHtml.shouldRejectAsNonUi(raw, gomoku)).isTrue();
+        String materialized = PrototypeHtml.materializePlayableBoard(raw, gomoku);
+        assertThat(materialized.split("class=\"cell\"", -1).length - 1).isEqualTo(225);
+        assertThat(PrototypeHtml.isUsable(materialized, gomoku)).isTrue();
+        assertThat(PrototypeHtml.materializePlayableBoard(raw, gomoku)).isEqualTo(materialized);
+        assertThat(PrototypeHtml.materializePlayableBoard(
+                        "<!DOCTYPE html><html><body><div id=\"board\" class=\"board\"></div></body></html>",
+                        gomoku))
+                .doesNotContain("data-row");
+    }
+
     private static AssetLibraryItem color(String name, String value) {
         AssetLibraryItem item = new AssetLibraryItem();
         item.setKind("COLOR");

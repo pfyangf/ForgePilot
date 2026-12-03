@@ -27,6 +27,9 @@ public final class PrototypeHtml {
 
     private static final Pattern FENCE = Pattern.compile("(?s)```(?:html|HTML|htm)?\\s*(.*?)```");
     private static final Pattern HTML_DOC = Pattern.compile("(?is)(<!DOCTYPE html\\b.*</html>)|(<html\\b.*</html>)");
+    private static final Pattern SCRIPT_BLOCK = Pattern.compile("(?is)<script\\b[^>]*>(.*?)</script>");
+    private static final Pattern BOARD_CONTAINER =
+            Pattern.compile("(?is)(<div\\b[^>]*\\bid\\s*=\\s*[\"']board[\"'][^>]*>)(.*?)(</div>)");
 
     private PrototypeHtml() {}
 
@@ -86,6 +89,34 @@ public final class PrototypeHtml {
 
     public static boolean isUsable(String html, Requirement requirement) {
         return !shouldRejectAsNonUi(html, requirement);
+    }
+
+    /**
+     * 部分模型把 15×15 格子写在脚本里，静态 HTML 只留空的 {@code #board}。
+     * 画布不运行脚本，质量校验会把它当成空白棋盘。若脚本确实在生成格子，则把格子写进 DOM。
+     */
+    public static String materializePlayableBoard(String html, Requirement requirement) {
+        if (isBlank(html) || !isBoardGame(requirement)) {
+            return html;
+        }
+        String markup = stripNonVisual(html);
+        String lower = markup.toLowerCase(Locale.ROOT);
+        if (containsUiPlaceholder(markup, lower) || hasPlayableBoard(markup, lower, requirement)) {
+            return html;
+        }
+        if (!scriptBuildsGrid(html)) {
+            return html;
+        }
+        Matcher board = BOARD_CONTAINER.matcher(html);
+        if (!board.find()) {
+            return html;
+        }
+        String inner = board.group(2);
+        if (hasPlayableBoard(inner, inner.toLowerCase(Locale.ROOT), requirement)) {
+            return html;
+        }
+        String cells = boardCells(detectBoardSize(html, requirement));
+        return html.substring(0, board.start(2)) + cells + html.substring(board.end(2));
     }
 
     public static boolean isBoardGame(Requirement requirement) {
@@ -902,6 +933,57 @@ public final class PrototypeHtml {
             return 9;
         }
         return 81;
+    }
+
+    private static boolean scriptBuildsGrid(String html) {
+        if (isBlank(html)) {
+            return false;
+        }
+        StringBuilder js = new StringBuilder();
+        Matcher scripts = SCRIPT_BLOCK.matcher(html);
+        while (scripts.find()) {
+            js.append('\n').append(scripts.group(1));
+        }
+        if (js.isEmpty()) {
+            return false;
+        }
+        String lower = js.toString().toLowerCase(Locale.ROOT);
+        boolean creates = lower.contains("createelement")
+                || lower.contains("appendchild")
+                || lower.contains("innerhtml");
+        boolean cells = lower.contains("cell")
+                || lower.contains("data-row")
+                || lower.contains("dataset.row");
+        return creates && cells;
+    }
+
+    private static int detectBoardSize(String html, Requirement requirement) {
+        if (requirement != null
+                && containsAny(requirementText(requirement), "井字棋", "tic-tac-toe", "tictactoe")) {
+            return 3;
+        }
+        return 15;
+    }
+
+    private static String boardCells(int size) {
+        int n = size < 1 ? 15 : size;
+        StringBuilder cells = new StringBuilder();
+        cells.append('\n');
+        for (int row = 0; row < n; row++) {
+            for (int col = 0; col < n; col++) {
+                cells.append("<button type=\"button\" class=\"cell\" data-row=\"")
+                        .append(row)
+                        .append("\" data-col=\"")
+                        .append(col)
+                        .append("\" aria-label=\"第")
+                        .append(row + 1)
+                        .append("行 第")
+                        .append(col + 1)
+                        .append("列\"></button>");
+            }
+        }
+        cells.append('\n');
+        return cells.toString();
     }
 
     private static String stripNonVisual(String html) {
