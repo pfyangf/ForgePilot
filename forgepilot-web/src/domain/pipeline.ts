@@ -100,6 +100,16 @@ export function miniPipeline(status: string, currentStage?: string, scene?: unkn
   }))
 }
 
+/** Only PENDING/RUNNING jobs should pass a generatingKey; failed/timed-out/finished must not. */
+export function pipelineNodeState(
+  key: string,
+  state: NodeVisualState,
+  generatingKey?: string | null,
+): NodeVisualState | 'generating' {
+  if (generatingKey && key === generatingKey) return 'generating'
+  return state
+}
+
 export function currentStageFromStatus(status: string, scene?: unknown): PipelineStageId {
   return currentArtifactKey(status, scene)
 }

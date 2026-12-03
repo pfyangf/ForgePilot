@@ -93,7 +93,7 @@
           <p v-if="generationCaption(row)" class="fp-pipe-card__gen" :class="{ 'is-failed': isGenerationFailed(row) }">
             {{ generationCaption(row) }}
           </p>
-          <MiniFlow :status="String(row.status)" :scene="row.sceneKey" />
+          <MiniFlow :status="String(row.status)" :scene="row.sceneKey" :generating-key="isGenerating(row) ? row.generationTargetKey || '' : ''" />
         </button>
       </div>
     </section>

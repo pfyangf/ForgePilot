@@ -4,6 +4,7 @@ import {
   edgeState,
   flowBoardTitle,
   miniPipeline,
+  pipelineNodeState,
   nodeVisualState,
   stageIndex,
 } from './pipeline'
@@ -43,5 +44,13 @@ describe('artifact pipeline visual states', () => {
     expect(currentStageFromStatus('待验收')).toBe('ACCEPTANCE')
     expect(stageIndex('RELEASE')).toBe(7)
     expect(flowBoardTitle('RELEASE', '已完成')).toContain('目标分支')
+  })
+
+  it('marks only the generating artifact as generating, not failed or idle nodes', () => {
+    expect(pipelineNodeState('PROTOTYPE', 'current', 'PROTOTYPE')).toBe('generating')
+    expect(pipelineNodeState('PROTOTYPE', 'current', '')).toBe('current')
+    expect(pipelineNodeState('PROTOTYPE', 'current', 'VISUAL_DESIGN')).toBe('current')
+    expect(pipelineNodeState('VISUAL_DESIGN', 'todo', 'VISUAL_DESIGN')).toBe('generating')
+    expect(pipelineNodeState('REQUIREMENT', 'done', 'PROTOTYPE')).toBe('done')
   })
 })

@@ -32,6 +32,7 @@ html:not(.light) {
   --fp-color-primary: #3B8CFF;
   --fp-color-primary-soft: rgba(59, 140, 255, 0.20);
   --fp-color-primary-dark: #2F7AF0;
+  --fp-color-spinner: #5BA3FF;
   --fp-color-success: #3ddc97;
   --fp-color-success-soft: rgba(61, 220, 151, 0.14);
   --fp-color-danger: #f07178;
@@ -210,6 +211,7 @@ html.light {
   --fp-color-primary: #007AFF;
   --fp-color-primary-soft: rgba(0, 122, 255, 0.12);
   --fp-color-primary-dark: #0071E3;
+  --fp-color-spinner: #007AFF;
   --fp-color-success: #1aa36c;
   --fp-color-success-soft: rgba(26, 163, 108, 0.12);
   --fp-color-danger: #d9545c;
@@ -998,6 +1000,13 @@ a {
   gap: 14px;
   color: var(--fp-color-text-secondary);
   font-size: 12px;
+  align-items: center;
+}
+
+.fp-flow-legend > span {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
 }
 
 .fp-flow-legend i {
@@ -1005,8 +1014,6 @@ a {
   width: 8px;
   height: 8px;
   border-radius: 3px;
-  margin-right: 6px;
-  vertical-align: 1px;
 }
 
 .fp-flow-legend .done { background: var(--fp-color-success); }
@@ -1134,11 +1141,12 @@ a {
 }
 
 .fp-flow-node.is-generating .fp-flow-node__orb {
-  background: color-mix(in srgb, var(--fp-color-accent) 16%, #fff);
-  color: var(--fp-color-accent);
-  box-shadow: 0 0 0 4px color-mix(in srgb, var(--fp-color-accent) 18%, transparent);
+  background: color-mix(in srgb, var(--fp-color-spinner, #007AFF) 16%, var(--fp-color-surface));
+  border-color: color-mix(in srgb, var(--fp-color-spinner, #007AFF) 35%, transparent);
+  color: var(--fp-color-spinner, #007AFF);
+  box-shadow: 0 0 0 4px color-mix(in srgb, var(--fp-color-spinner, #007AFF) 18%, transparent);
 }
-.fp-flow-node.is-generating .fp-flow-node__name { color: var(--fp-color-accent); font-weight: 600; }
+.fp-flow-node.is-generating .fp-flow-node__name { color: var(--fp-color-spinner, #007AFF); font-weight: 650; }
 .fp-flow-node.is-gen-failed .fp-flow-node__orb {
   background: color-mix(in srgb, var(--fp-color-danger, #ff3b30) 14%, #fff);
   color: var(--fp-color-danger, #ff3b30);
@@ -1175,6 +1183,42 @@ a {
 .fp-flow-loop .fp-flow-node { width: 68px; }
 .fp-flow-loop .fp-flow-edge { background: rgba(245, 185, 66, 0.55); }
 
+@keyframes fp-gen-spin {
+  to { transform: rotate(360deg); }
+}
+
+.fp-gen-spinner {
+  display: inline-block;
+  box-sizing: border-box;
+  border-radius: 50%;
+  border-style: solid;
+  border-color: color-mix(in srgb, var(--fp-color-spinner, #007AFF) 25%, transparent);
+  border-top-color: var(--fp-color-spinner, #007AFF);
+  animation: fp-gen-spin 0.75s linear infinite;
+  flex: none;
+}
+
+.fp-gen-spinner.is-sm {
+  width: 12px;
+  height: 12px;
+  border-width: 2px;
+}
+
+.fp-gen-spinner.is-md {
+  width: 16px;
+  height: 16px;
+  border-width: 2.2px;
+}
+
+.fp-flow-legend .fp-gen-spinner.is-sm {
+  width: 10px;
+  height: 10px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .fp-gen-spinner { animation-duration: 1.6s; }
+}
+
 .fp-mini-flow {
   display: flex;
   align-items: center;
@@ -1194,6 +1238,16 @@ a {
 .fp-mini-flow span.is-current {
   background: var(--fp-color-primary);
   box-shadow: 0 0 0 3px var(--fp-color-current-glow);
+}
+.fp-mini-flow span.is-generating {
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: transparent;
+  box-shadow: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
 }
 .fp-mini-flow span.is-loop { background: var(--fp-color-warning); }
 .fp-mini-flow i {

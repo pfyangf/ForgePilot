@@ -9,7 +9,7 @@
         <span><i class="done"></i>已完成</span>
         <span><i class="now"></i>进行中</span>
         <span><i class="todo"></i>未开始</span>
-        <span><i class="gen"></i>生成中</span>
+        <span><GenerationSpinner size="sm" />生成中</span>
       </div>
     </div>
     <div class="fp-flow-canvas">
@@ -26,7 +26,8 @@
                 @click="emit('select', stage.key)"
               >
                 <span class="fp-flow-node__orb" aria-hidden="true">
-                  <svg v-if="stage.state === 'done'" viewBox="0 0 12 12" fill="none">
+                  <GenerationSpinner v-if="isGenerating(stage)" size="md" />
+                  <svg v-else-if="stage.state === 'done'" viewBox="0 0 12 12" fill="none">
                     <path d="M2.2 6.2l2.4 2.4 5.2-5.2" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" />
                   </svg>
                   <svg v-else-if="stage.state === 'current'" viewBox="0 0 12 12">
@@ -54,6 +55,8 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import { artifactBoardTitle, artifactGroups, artifactGroupsWithKeys, type ArtifactKey } from '@/domain/artifacts'
+import { pipelineNodeState, type NodeVisualState } from '@/domain/pipeline'
+import GenerationSpinner from '@/components/GenerationSpinner.vue'
 
 const props = defineProps<{
   currentStage: string
@@ -80,14 +83,18 @@ function edgeOf(key: string, index: number, artifacts: Array<{ key: string; stat
   return 'todo'
 }
 
+function isGenerating(stage: { key: string }) {
+  return pipelineNodeState(stage.key, 'todo', props.generatingKey) === 'generating'
+}
+
 function nodeClass(stage: { key: string; state: string }) {
-  if (props.generatingKey && stage.key === props.generatingKey) return 'is-generating'
+  const visual = pipelineNodeState(stage.key, stage.state as NodeVisualState, props.generatingKey)
+  if (visual === 'generating') return 'is-generating'
   if (props.generationFailedKey && stage.key === props.generationFailedKey) return 'is-gen-failed'
   return `is-${stage.state}`
 }
 
 function nodeLabel(stage: { key: string; label: string }) {
-  if (props.generatingKey && stage.key === props.generatingKey) return `${stage.label}（生成中）`
   if (props.generationFailedKey && stage.key === props.generationFailedKey) return `${stage.label}（未生成）`
   return stage.label
 }
