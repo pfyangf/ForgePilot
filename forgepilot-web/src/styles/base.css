@@ -1765,10 +1765,10 @@ a {
 }
 
 .fp-artifact-page.is-prototype > .fp-artifact-chrome {
-  flex: 0 1 auto;
+  flex: 0 0 auto;
   min-height: 0;
-  max-height: max(120px, calc(100vh - var(--fp-header-height) - var(--fp-content-pad-y) - 700px));
-  max-height: max(120px, calc(100dvh - var(--fp-header-height) - var(--fp-content-pad-y) - 700px));
+  max-height: max(200px, calc(100vh - var(--fp-header-height) - var(--fp-content-pad-y) - 640px));
+  max-height: max(200px, calc(100dvh - var(--fp-header-height) - var(--fp-content-pad-y) - 640px));
   overflow: auto;
   scrollbar-width: thin;
   scrollbar-color: color-mix(in srgb, var(--fp-color-muted) 45%, transparent) transparent;
