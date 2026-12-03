@@ -1,5 +1,5 @@
 <template>
-  <div v-if="board" class="fp-artifact-page" v-loading="loading">
+  <div v-if="board" class="fp-artifact-page" :class="{ 'is-prototype': isPrototype }" v-loading="loading">
     <div class="fp-crumb">
       <button type="button" @click="router.push('/')">返回</button>
       <span>/</span>

@@ -4,6 +4,9 @@
   --fp-sidebar-width: 208px;
   --fp-sidebar-collapsed-width: 64px;
   --fp-header-height: 52px;
+  --fp-content-pad-top: 16px;
+  --fp-content-pad-bottom: 20px;
+  --fp-content-pad-y: calc(var(--fp-content-pad-top) + var(--fp-content-pad-bottom));
   --fp-control-height: 32px;
   --fp-space-1: 4px;
   --fp-space-2: 8px;
@@ -1746,6 +1749,83 @@ a {
 .fp-artifact-page {
   padding-bottom: 8px;
 }
+
+/* Prototype workbench: keep the 3-pane editor inside the visible content box so
+   a long chat history cannot stretch the page, canvas, or top bar. */
+.fp-artifact-page.is-prototype {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  height: calc(100vh - var(--fp-header-height) - var(--fp-content-pad-y));
+  max-height: calc(100vh - var(--fp-header-height) - var(--fp-content-pad-y));
+  height: calc(100dvh - var(--fp-header-height) - var(--fp-content-pad-y));
+  max-height: calc(100dvh - var(--fp-header-height) - var(--fp-content-pad-y));
+  overflow: auto;
+  padding-bottom: 0;
+}
+
+.fp-artifact-page.is-prototype > .fp-crumb,
+.fp-artifact-page.is-prototype > .fp-issue,
+.fp-artifact-page.is-prototype > .el-alert,
+.fp-artifact-page.is-prototype > .fp-flow-board {
+  flex: 0 0 auto;
+}
+
+.fp-artifact-page.is-prototype > .el-card.block {
+  flex: 1 1 auto;
+  min-height: 360px;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.fp-artifact-page.is-prototype > .el-card.block .el-card__header {
+  flex: 0 0 auto;
+}
+
+.fp-artifact-page.is-prototype > .el-card.block .el-card__body {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.fp-artifact-page.is-prototype .fp-bind-chips {
+  flex: 0 0 auto;
+}
+
+.fp-artifact-page.is-prototype .fp-artifact-layout {
+  flex: 1 1 auto;
+  min-height: 0;
+  height: 100%;
+  overflow: hidden;
+}
+
+.fp-artifact-page.is-prototype .fp-artifact-layout.is-stacked {
+  grid-template-rows: minmax(0, 1fr) auto;
+  align-items: stretch;
+}
+
+.fp-artifact-page.is-prototype .fp-artifact-main {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.fp-artifact-page.is-prototype .fp-proto {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: hidden;
+  height: 100%;
+}
+
+.fp-artifact-page.is-prototype .fp-doc-refs {
+  max-height: 160px;
+  overflow: auto;
+  position: static;
+}
 .fp-artifact-doc {
   padding-bottom: 24px;
 }
@@ -1903,8 +1983,11 @@ html.light .content {
 .fp-proto__workspace {
   display: grid;
   grid-template-columns: 240px minmax(0, 1fr) 360px;
+  grid-template-rows: minmax(0, 1fr);
   gap: 12px;
-  min-height: 640px;
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: hidden;
 }
 .fp-proto__rail,
 .fp-proto__preview,
@@ -1953,7 +2036,7 @@ html.light .content {
   color: var(--fp-color-primary-dark);
   font-weight: 650;
 }
-.fp-proto__scroll { flex: 1 1 auto; overflow: auto; padding: 10px; }
+.fp-proto__scroll { flex: 1 1 auto; min-height: 0; overflow: auto; padding: 10px; }
 .fp-proto__page {
   display: block;
   width: 100%;
@@ -2025,12 +2108,39 @@ html.light .content {
 .fp-proto__frame {
   flex: 1 1 auto;
   width: 100%;
-  min-height: 520px;
+  min-height: 0;
   border: 0;
   background: var(--fp-color-surface);
 }
-.fp-proto__editor { padding: 10px; overflow: auto; }
-.fp-proto__messages { flex: 1 1 auto; overflow: auto; padding: 12px; display: flex; flex-direction: column; gap: 10px; }
+.fp-proto__editor { flex: 1 1 auto; min-height: 0; padding: 10px; overflow: auto; }
+.fp-proto__messages {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-x: hidden;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  scrollbar-width: thin;
+  scrollbar-color: color-mix(in srgb, var(--fp-color-muted) 45%, transparent) transparent;
+}
+.fp-proto__messages::-webkit-scrollbar {
+  width: 8px;
+}
+.fp-proto__messages::-webkit-scrollbar-track {
+  background: transparent;
+}
+.fp-proto__messages::-webkit-scrollbar-thumb {
+  background-color: color-mix(in srgb, var(--fp-color-muted) 40%, transparent);
+  border: 2px solid transparent;
+  border-radius: 8px;
+  background-clip: content-box;
+}
+.fp-proto__messages::-webkit-scrollbar-thumb:hover {
+  background-color: color-mix(in srgb, var(--fp-color-muted) 65%, transparent);
+}
 .fp-proto__msg { padding: 10px 12px; border-radius: 10px; background: var(--fp-color-surface-2); border: 1px solid var(--fp-color-border); }
 .fp-proto__msg.is-user { background: var(--fp-color-primary-soft); border-color: transparent; }
 .fp-proto__msg-role { font-size: 11px; font-weight: 650; color: var(--fp-color-muted); margin-bottom: 4px; }
@@ -2049,11 +2159,31 @@ html.light .content {
   margin-top: 0;
 }
 @media (max-width: 1200px) {
-  .fp-proto__workspace {
-    grid-template-columns: 1fr;
+  .fp-artifact-page.is-prototype {
+    height: auto;
+    max-height: none;
+    overflow: visible;
+  }
+  .fp-artifact-page.is-prototype > .el-card.block,
+  .fp-artifact-page.is-prototype > .el-card.block .el-card__body,
+  .fp-artifact-page.is-prototype .fp-artifact-layout,
+  .fp-artifact-page.is-prototype .fp-artifact-main {
+    overflow: visible;
     min-height: 0;
   }
+  .fp-artifact-page.is-prototype .fp-doc-refs {
+    max-height: none;
+  }
+  .fp-proto__workspace {
+    grid-template-columns: 1fr;
+    grid-template-rows: none;
+    min-height: 0;
+    overflow: visible;
+  }
   .fp-proto__frame { min-height: 420px; }
+  .fp-proto__thread {
+    max-height: min(70vh, 560px);
+  }
 }
 
 .fp-proto__head-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; justify-content: flex-end; }
@@ -2075,7 +2205,7 @@ html.light .content {
   display: flex;
   flex-direction: column;
   flex: 1 1 auto;
-  min-height: 520px;
+  min-height: 0;
   background: var(--fp-color-surface);
 }
 .fp-gjs__toolbar {
@@ -2109,7 +2239,7 @@ html.light .content {
 .fp-gjs__editor .gjs-editor,
 .fp-gjs__editor .gjs-cv-canvas {
   flex: 1 1 auto;
-  min-height: 480px;
+  min-height: 0;
   height: 100%;
   width: 100%;
 }

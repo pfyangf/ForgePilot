@@ -490,7 +490,7 @@ async function logout() {
 }
 
 .content {
-  padding: 16px 20px 20px;
+  padding: var(--fp-content-pad-top) 20px var(--fp-content-pad-bottom);
   background-color: transparent;
   background-image:
     radial-gradient(900px 480px at 12% -10%, var(--fp-color-glow-primary), transparent 58%),
