@@ -60,7 +60,7 @@
           <p v-if="!assets.length && !loadingAssets" class="hint">素材库还是空的。</p>
           <div class="fp-proto__upload">
             <input ref="fileInput" type="file" accept="image/png,image/jpeg,image/gif,image/webp,image/svg+xml" hidden @change="onUpload" />
-            <el-button size="small" :disabled="!projectId || uploading" :loading="uploading" @click="fileInput?.click()">上传素材</el-button>
+            <el-button size="small" :disabled="!projectId || uploading || generating" :loading="uploading" @click="fileInput?.click()">上传素材</el-button>
             <span class="hint">图片不超过 2MB。组件和色板目前由平台或项目预置。</span>
           </div>
         </div>
@@ -98,7 +98,7 @@
           </div>
         </div>
         <div v-if="midMode === 'source' && showingCurrent" class="fp-proto__editor">
-          <el-input v-model="editHtml" type="textarea" :autosize="{ minRows: 16, maxRows: 32 }" />
+          <el-input v-model="editHtml" type="textarea" :disabled="generating" :autosize="{ minRows: 16, maxRows: 32 }" />
         </div>
         <PrototypeCanvasEditor
           v-else-if="midMode === 'canvas' && showingCurrent && current"
@@ -177,6 +177,7 @@ import { computed, onMounted, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import { apiFetch } from '@/api/http'
 import { isFailureNotice, isRegenerateJob, sanitizeDisplayedNotice } from '@/domain/generationNotices'
+import { SYNC_GENERATION_TIMEOUT_MS } from '@/domain/generationLock'
 import HelpTip from '@/components/HelpTip.vue'
 import { HELP } from '@/domain/help'
 import PrototypeCanvasEditor from '@/components/PrototypeCanvasEditor.vue'
@@ -368,6 +369,7 @@ async function loadAssets() {
 }
 
 async function insertAsset(asset: AssetItem) {
+  if (generating.value) return
   try {
     if (canvasDirty.value) {
       await saveCanvas()
@@ -387,7 +389,7 @@ async function onUpload(event: Event) {
   const input = event.target as HTMLInputElement
   const file = input.files?.[0]
   input.value = ''
-  if (!file || !props.projectId) return
+  if (!file || !props.projectId || generating.value) return
   if (file.size > 2 * 1024 * 1024) {
     ElMessage.warning('图片不能超过 2MB')
     return
@@ -414,6 +416,7 @@ function bodyForRequest() {
 }
 
 async function revise() {
+  if (generating.value || revising.value) return
   const text = draft.value.trim()
   if (!text) {
     ElMessage.warning('请先写一句修改意见')
@@ -424,6 +427,7 @@ async function revise() {
     const result = await apiFetch<BoardPayload>(`/api/v1/requirements/${props.requirementId}/artifacts/PROTOTYPE/revise`, {
       method: 'POST',
       body: JSON.stringify({ instruction: text, body: bodyForRequest() }),
+      timeoutMs: SYNC_GENERATION_TIMEOUT_MS,
     })
     draft.value = ''
     canvasDirty.value = false
@@ -459,6 +463,7 @@ async function regenerateFromSpec() {
 }
 
 async function saveCanvas() {
+  if (generating.value) return
   saving.value = true
   try {
     const result = await apiFetch<BoardPayload>(`/api/v1/requirements/${props.requirementId}/artifacts/PROTOTYPE/save`, {
@@ -477,6 +482,7 @@ async function saveCanvas() {
 }
 
 async function toggleEdit() {
+  if (generating.value) return
   if (midMode.value === 'source') {
     await saveCanvas()
     midMode.value = 'canvas'
@@ -487,6 +493,7 @@ async function toggleEdit() {
 }
 
 async function confirm() {
+  if (generating.value) return
   if (midMode.value === 'source' || canvasDirty.value) {
     await saveCanvas()
   }

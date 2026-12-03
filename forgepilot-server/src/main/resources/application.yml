@@ -68,6 +68,8 @@ forgepilot:
     artifact-generation:
       enabled: ${FORGEPILOT_WORKER_ARTIFACT_GEN:true}
       delay-ms: 2000
+      # 15 minutes: model HTTP is 90s, prototype may retry once (~3 min), plus queue wait.
+      # PENDING uses createdAt; RUNNING uses startedAt. Also expired when the board is read.
       stale-ms: 900000
   minio:
     enabled: ${FORGEPILOT_MINIO_ENABLED:false}

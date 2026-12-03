@@ -70,6 +70,7 @@ import java.util.Locale;
 import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.core.task.TaskExecutor;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
@@ -107,6 +108,9 @@ public class ArtifactFlowService {
     private final AuthService authService;
     private final TaskExecutor artifactGenerationExecutor;
     private final TransactionTemplate transactionTemplate;
+
+    @Value("${forgepilot.workers.artifact-generation.stale-ms:900000}")
+    private long staleMs = 900_000L;
 
     public ArtifactFlowService(
             RequirementMapper requirementMapper,
@@ -156,6 +160,7 @@ public class ArtifactFlowService {
     }
 
     public ArtifactBoardView board(AuthUser user, String requirementId) {
+        expireStaleJobsFor(requirementId);
         RequirementDetailView detail = requirementService.get(user, requirementId);
         Requirement requirement = requireRequirement(requirementId);
         Project project = projectAccess.requireProjectMember(user, requirement.getProjectId());
@@ -262,6 +267,7 @@ public class ArtifactFlowService {
     public ArtifactActionResult generate(
             AuthUser user, String requirementId, String artifactKey, ReviseArtifactRequest request) {
         Requirement requirement = requireOpen(user, requirementId);
+        rejectIfBusy(requirement.getId());
         String key = normalizeKey(user, requirement, artifactKey);
         String instruction = request != null && notBlank(request.instruction())
                 ? request.instruction().trim()
@@ -1564,11 +1570,11 @@ public class ArtifactFlowService {
     }
 
     public int failInterruptedRunningJobs() {
-        return failRunningOlderThan(Duration.ZERO);
+        return failActiveOlderThan(Duration.ZERO, true);
     }
 
     public int failStaleRunningJobs(Duration timeout) {
-        return failRunningOlderThan(timeout == null ? Duration.ofMinutes(15) : timeout);
+        return failActiveOlderThan(timeout == null ? staleTimeout() : timeout, false);
     }
 
     public boolean processJob(String jobId) {
@@ -1626,6 +1632,9 @@ public class ArtifactFlowService {
             if (currentArtifact(requirement.getId(), SceneCatalog.PROTOTYPE) == null) {
                 GeneratedText generated = generatePrototypeWithRetry(
                         user, requirement, defaultGenerateHint(SceneCatalog.PROTOTYPE), source);
+                if (abandonIfExpired(job)) {
+                    return;
+                }
                 if (generated.ok()) {
                     persistVersion(user, requirement, SceneCatalog.PROTOTYPE, generated.text(), "text/html", "MODEL", null);
                     appendMessage(
@@ -1658,6 +1667,9 @@ public class ArtifactFlowService {
                         SceneCatalog.VISUAL_DESIGN,
                         defaultGenerateHint(SceneCatalog.VISUAL_DESIGN),
                         notBlank(prototype) ? prototype : source);
+                if (abandonIfExpired(job)) {
+                    return;
+                }
                 if (!generated.ok()) {
                     failJob(job, generated.error());
                     return;
@@ -1669,6 +1681,9 @@ public class ArtifactFlowService {
             if (currentDocumentBody(requirement.getId()) == null) {
                 GeneratedText generated = generateText(
                         user, requirement, SceneCatalog.DESIGN, defaultGenerateHint(SceneCatalog.DESIGN), source);
+                if (abandonIfExpired(job)) {
+                    return;
+                }
                 if (!generated.ok()) {
                     failJob(job, generated.error());
                     return;
@@ -1680,6 +1695,9 @@ public class ArtifactFlowService {
             }
         } else {
             failJob(job, "不支持生成「" + SceneCatalog.label(toKey) + "」");
+            return;
+        }
+        if (abandonIfExpired(job)) {
             return;
         }
         advanceAfterSpecIfNeeded(user, requirement, job);
@@ -1702,6 +1720,9 @@ public class ArtifactFlowService {
                 : currentBody(requirement, SceneCatalog.firstKey(requirement.getSceneKey()));
         GeneratedText generated = generatePrototypeWithRetry(
                 user, requirement, regeneratePrototypeHint(requirement, specBody), null);
+        if (abandonIfExpired(job)) {
+            return;
+        }
         if (!generated.ok()) {
             String reason = notBlank(generated.error()) ? generated.error() : "模型未能生成可用的原型图";
             if (currentPrototypeUsable(requirement)) {
@@ -1805,6 +1826,10 @@ public class ArtifactFlowService {
                     latest = requireRequirement(requirement.getId());
                 }
             }
+            if (abandonIfExpired(job)) {
+                revertStatus(latest.getId(), previousStatus);
+                return;
+            }
             String type = "BUGFIX".equals(SceneCatalog.normalizeScene(latest.getSceneKey())) ? "BUGFIX" : "IMPLEMENT";
             String defectId = decodeDefectId(job.getTaskTitles());
             TaskView task = tryCreateCodingTask(user, latest, type, defectId, request, new ArrayList<>());
@@ -1860,19 +1885,13 @@ public class ArtifactFlowService {
     }
 
     private void succeedJob(ArtifactGenerationJob job) {
-        job.setStatus(ArtifactGenerationJob.SUCCEEDED);
-        job.setErrorMessage(null);
-        job.setFinishedAt(Instant.now());
-        job.setHeartbeatAt(Instant.now());
-        artifactGenerationJobMapper.updateById(job);
+        finishJob(job, ArtifactGenerationJob.SUCCEEDED, null);
     }
 
     private void failJob(ArtifactGenerationJob job, String error) {
-        job.setStatus(ArtifactGenerationJob.FAILED);
-        job.setErrorMessage(UpstreamCallErrors.userFacing(error));
-        job.setFinishedAt(Instant.now());
-        job.setHeartbeatAt(Instant.now());
-        artifactGenerationJobMapper.updateById(job);
+        if (!finishJob(job, ArtifactGenerationJob.FAILED, UpstreamCallErrors.userFacing(error))) {
+            return;
+        }
         log.warn(
                 "生成下一环节失败 requirement={} from={} to={}: {}",
                 job.getRequirementId(),
@@ -1881,23 +1900,110 @@ public class ArtifactFlowService {
                 job.getErrorMessage());
     }
 
-    private int failRunningOlderThan(Duration timeout) {
-        Instant cutoff = Instant.now().minus(timeout == null ? Duration.ZERO : timeout);
-        List<ArtifactGenerationJob> running = artifactGenerationJobMapper.selectList(
+    private boolean finishJob(ArtifactGenerationJob job, String status, String error) {
+        if (job == null || !notBlank(job.getId())) {
+            return false;
+        }
+        ArtifactGenerationJob latest = artifactGenerationJobMapper.selectById(job.getId());
+        if (latest == null || !latest.active()) {
+            return false;
+        }
+        Instant now = Instant.now();
+        latest.setStatus(status);
+        latest.setErrorMessage(error);
+        latest.setFinishedAt(now);
+        latest.setHeartbeatAt(now);
+        artifactGenerationJobMapper.updateById(latest);
+        job.setStatus(latest.getStatus());
+        job.setErrorMessage(latest.getErrorMessage());
+        job.setFinishedAt(latest.getFinishedAt());
+        job.setHeartbeatAt(latest.getHeartbeatAt());
+        return true;
+    }
+
+    private Duration staleTimeout() {
+        return Duration.ofMillis(Math.max(staleMs, 1));
+    }
+
+    Instant generationDeadline(ArtifactGenerationJob job, Duration timeout) {
+        Duration limit = timeout == null ? Duration.ZERO : timeout;
+        Instant start = null;
+        if (job != null) {
+            if (ArtifactGenerationJob.RUNNING.equals(job.getStatus()) && job.getStartedAt() != null) {
+                start = job.getStartedAt();
+            } else if (job.getCreatedAt() != null) {
+                start = job.getCreatedAt();
+            } else if (job.getHeartbeatAt() != null) {
+                start = job.getHeartbeatAt();
+            }
+        }
+        if (start == null) {
+            start = Instant.EPOCH;
+        }
+        return start.plus(limit);
+    }
+
+    private String timeoutErrorMessage() {
+        long minutes = Math.max(1, staleTimeout().toMinutes());
+        return "生成超时（超过 " + minutes + " 分钟仍未完成）";
+    }
+
+    private void expireStaleJobsFor(String requirementId) {
+        if (!notBlank(requirementId)) {
+            return;
+        }
+        for (ArtifactGenerationJob job : jobsOf(requirementId)) {
+            expireIfStale(job);
+        }
+    }
+
+    private boolean expireIfStale(ArtifactGenerationJob job) {
+        if (job == null || !job.active()) {
+            return false;
+        }
+        if (Instant.now().isBefore(generationDeadline(job, staleTimeout()))) {
+            return false;
+        }
+        failJob(job, timeoutErrorMessage());
+        return true;
+    }
+
+    private boolean abandonIfExpired(ArtifactGenerationJob job) {
+        if (expireIfStale(job)) {
+            return true;
+        }
+        if (job == null || !notBlank(job.getId())) {
+            return true;
+        }
+        ArtifactGenerationJob latest = artifactGenerationJobMapper.selectById(job.getId());
+        return latest == null || !ArtifactGenerationJob.RUNNING.equals(latest.getStatus());
+    }
+
+    private int failActiveOlderThan(Duration timeout, boolean runningOnly) {
+        Duration limit = timeout == null ? Duration.ZERO : timeout;
+        List<ArtifactGenerationJob> found = artifactGenerationJobMapper.selectList(
                 new LambdaQueryWrapper<ArtifactGenerationJob>()
-                        .eq(ArtifactGenerationJob::getStatus, ArtifactGenerationJob.RUNNING))
-                .stream()
-                .filter(item -> ArtifactGenerationJob.RUNNING.equals(item.getStatus()))
-                .toList();
+                        .in(
+                                ArtifactGenerationJob::getStatus,
+                                runningOnly
+                                        ? List.of(ArtifactGenerationJob.RUNNING)
+                                        : List.of(ArtifactGenerationJob.PENDING, ArtifactGenerationJob.RUNNING)));
+        if (found == null) {
+            return 0;
+        }
+        Instant now = Instant.now();
         int n = 0;
-        for (ArtifactGenerationJob job : running) {
-            Instant marker = job.getHeartbeatAt() != null
-                    ? job.getHeartbeatAt()
-                    : job.getStartedAt() != null ? job.getStartedAt() : job.getCreatedAt();
-            if (marker != null && marker.isAfter(cutoff) && !timeout.isZero()) {
+        for (ArtifactGenerationJob job : found) {
+            if (job == null || !job.active()) {
                 continue;
             }
-            failJob(job, "生成被中断，请重试。当前仍停在已确认的环节。");
+            if (runningOnly && !ArtifactGenerationJob.RUNNING.equals(job.getStatus())) {
+                continue;
+            }
+            if (!limit.isZero() && now.isBefore(generationDeadline(job, limit))) {
+                continue;
+            }
+            failJob(job, limit.isZero() ? "生成被中断，请重试。当前仍停在已确认的环节。" : timeoutErrorMessage());
             n++;
         }
         return n;
@@ -2011,7 +2117,9 @@ public class ArtifactFlowService {
                 message,
                 job.getErrorMessage(),
                 job.getStartedAt(),
-                job.getFinishedAt());
+                job.getFinishedAt(),
+                job.getCreatedAt(),
+                generationDeadline(job, staleTimeout()));
     }
 
     public List<ArtifactGenerationJob> latestJobsFor(List<String> requirementIds) {
@@ -2716,7 +2824,9 @@ public class ArtifactFlowService {
             String message,
             String error,
             Instant startedAt,
-            Instant finishedAt) {}
+            Instant finishedAt,
+            Instant createdAt,
+            Instant timeoutAt) {}
 
     public record CloseActionView(
             boolean closable,

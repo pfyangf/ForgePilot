@@ -67,7 +67,7 @@
           </div>
         </div>
         <div v-if="board.closeAction?.closable || board.closeAction?.reopenable" class="fp-issue__actions">
-          <el-button v-if="board.closeAction.closable" :loading="closing" @click="showCloseDialog = true">
+          <el-button v-if="board.closeAction.closable" :disabled="isGenerating" :loading="closing" @click="showCloseDialog = true">
             关闭需求
           </el-button>
           <HelpTip v-if="board.closeAction.closable" :text="HELP.closeRequirement" />
@@ -167,6 +167,7 @@
           v-if="editing"
           v-model="editBody"
           type="textarea"
+          :disabled="isGenerating"
           :autosize="{ minRows: 12, maxRows: 28 }"
         />
         <div v-else class="fp-markdown-body" v-html="previewHtml"></div>
@@ -195,20 +196,22 @@
     </el-card>
 
     <div v-if="showActionBar && !isPrototype" class="fp-artifact-bar">
-      <el-button v-if="focused?.editable" :type="editing ? 'success' : 'default'" :loading="saving" @click="toggleEdit">
+      <el-button v-if="focused?.editable" :type="editing ? 'success' : 'default'" :disabled="actionLocked" :loading="saving" @click="toggleEdit">
         {{ editing ? '完成编辑' : '直接编辑' }}
       </el-button>
       <el-input
         v-if="focused?.editable"
         v-model="revision"
+        :disabled="actionLocked"
         placeholder="写一句修改意见，例如：请把登录改成 SSO"
         @keydown.enter.prevent="applyRevision"
       />
-      <el-button v-if="focused?.editable" :loading="generating" @click="applyRevision">按意见更新</el-button>
+      <el-button v-if="focused?.editable" :disabled="actionLocked || !revision.trim()" :loading="revising || isGenerating" @click="applyRevision">按意见更新</el-button>
       <el-button
         v-if="focused?.confirmable"
         type="primary"
-        :loading="saving"
+        :disabled="actionLocked"
+        :loading="saving || isGenerating"
         @click="confirmCurrent"
       >
         {{ focused.confirmLabel }}
@@ -255,6 +258,7 @@ import FlowBoard from '@/components/FlowBoard.vue'
 import HelpTip from '@/components/HelpTip.vue'
 import PrototypeWorkbench from '@/components/PrototypeWorkbench.vue'
 import { isFailureNotice, isRegenerateJob } from '@/domain/generationNotices'
+import { isNodeActionLocked, msUntilGenerationDeadline, SYNC_GENERATION_TIMEOUT_MS } from '@/domain/generationLock'
 import { apiFetch } from '@/api/http'
 import { confirmLabel, sceneName, type ArtifactKey } from '@/domain/artifacts'
 import { HELP } from '@/domain/help'
@@ -365,12 +369,14 @@ interface ArtifactBoard {
     error?: string
     startedAt?: string
     finishedAt?: string
+    createdAt?: string
+    timeoutAt?: string
   } | null
 }
 
 const loading = ref(false)
 const saving = ref(false)
-const generating = ref(false)
+const revising = ref(false)
 const closing = ref(false)
 const reopening = ref(false)
 const showCloseDialog = ref(false)
@@ -400,8 +406,15 @@ const isGenerating = computed(
   () => board.value?.generation?.status === 'PENDING' || board.value?.generation?.status === 'RUNNING',
 )
 const generationFailed = computed(() => board.value?.generation?.status === 'FAILED')
+const actionLocked = computed(() =>
+  isNodeActionLocked({
+    generationStatus: board.value?.generation?.status,
+    localBusy: saving.value || revising.value || closing.value,
+  }),
+)
 const POLL_MS = 2500
 let pollTimer: ReturnType<typeof setInterval> | null = null
+let timeoutTimer: ReturnType<typeof setTimeout> | null = null
 
 function stopPolling() {
   if (pollTimer != null) {
@@ -415,6 +428,23 @@ function startPolling() {
   pollTimer = setInterval(() => {
     void refreshBoardSilent()
   }, POLL_MS)
+}
+
+function stopTimeoutWatch() {
+  if (timeoutTimer != null) {
+    clearTimeout(timeoutTimer)
+    timeoutTimer = null
+  }
+}
+
+function armTimeoutRefresh() {
+  stopTimeoutWatch()
+  if (!isGenerating.value) return
+  const remaining = msUntilGenerationDeadline(board.value?.generation)
+  if (remaining == null) return
+  timeoutTimer = setTimeout(() => {
+    void refreshBoardSilent()
+  }, Math.max(0, remaining))
 }
 const sceneLabel = computed(() => sceneName(board.value?.sceneKey))
 const previewHtml = computed(() => DOMPurify.sanitize(marked.parse(editBody.value || focused.value?.body || '') as string))
@@ -545,7 +575,7 @@ async function loadReleasePlan() {
 }
 
 async function toggleEdit() {
-  if (!focused.value) return
+  if (!focused.value || isGenerating.value) return
   if (editing.value) {
     saving.value = true
     try {
@@ -570,18 +600,19 @@ async function toggleEdit() {
 }
 
 async function applyRevision() {
+  if (actionLocked.value) return
   const text = revision.value.trim()
   if (!text) {
     ElMessage.warning('请先写一句修改意见，例如：请把登录改成 SSO')
     return
   }
   if (!focused.value) return
-  generating.value = true
+  revising.value = true
   error.value = ''
   try {
     const result = await apiFetch<{ board: ArtifactBoard; notices?: string[] }>(
       `/api/v1/requirements/${props.id}/artifacts/${focused.value.key}/revise`,
-      { method: 'POST', body: JSON.stringify({ instruction: text, body: editBody.value }) },
+      { method: 'POST', body: JSON.stringify({ instruction: text, body: editBody.value }), timeoutMs: SYNC_GENERATION_TIMEOUT_MS },
     )
     board.value = result.board
     notices.value = result.notices || []
@@ -600,12 +631,12 @@ async function applyRevision() {
     error.value = err instanceof Error ? err.message : '未能按意见重新生成'
     ElMessage.error(error.value)
   } finally {
-    generating.value = false
+    revising.value = false
   }
 }
 
 async function confirmCurrent() {
-  if (!focused.value) return
+  if (!focused.value || isGenerating.value) return
   if (editing.value) {
     await toggleEdit()
   }
@@ -645,7 +676,12 @@ async function confirmCurrent() {
 }
 
 async function confirmClose() {
-  if (!board.value) return
+  if (!board.value || isGenerating.value) {
+    if (isGenerating.value) {
+      ElMessage.warning('正在生成中，请待本次完成后再关闭需求')
+    }
+    return
+  }
   closing.value = true
   error.value = ''
   try {
@@ -720,12 +756,18 @@ watch(
   },
 )
 
+watch(
+  () => [isGenerating.value, board.value?.generation?.timeoutAt, board.value?.generation?.startedAt, board.value?.generation?.createdAt],
+  () => armTimeoutRefresh(),
+)
+
 onMounted(() => {
   void reload()
 })
 
 onUnmounted(() => {
   stopPolling()
+  stopTimeoutWatch()
 })
 </script>
 

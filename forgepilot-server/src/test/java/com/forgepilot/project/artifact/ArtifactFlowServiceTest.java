@@ -51,6 +51,8 @@ import com.forgepilot.system.service.AiDraftService.DraftView;
 import com.forgepilot.system.service.GuidanceService;
 import com.forgepilot.system.service.GuidanceService.EffectiveItem;
 import com.forgepilot.system.web.GenerateDraftRequest;
+import java.time.Duration;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
 import org.junit.jupiter.api.BeforeEach;
@@ -648,6 +650,109 @@ class ArtifactFlowServiceTest {
                 .hasMessageContaining("不会把需求退回");
         assertThat(jobs).isEmpty();
         verify(aiDraftService, never()).generate(any(), any());
+    }
+
+    @Test
+    void stalePendingJobIsFailedAndBoardStaysOnCurrentNode() {
+        requirement.setStatus("待需求评审");
+        jobs.add(pendingJob(Instant.now().minus(Duration.ofMinutes(16))));
+
+        assertThat(service.failStaleRunningJobs(Duration.ofMinutes(15))).isEqualTo(1);
+        assertThat(jobs.get(0).getStatus()).isEqualTo("FAILED");
+        assertThat(jobs.get(0).getErrorMessage()).contains("生成超时").contains("15 分钟");
+
+        var board = service.board(user, REQ);
+        assertThat(board.currentArtifactKey()).isEqualTo("REQUIREMENT");
+        assertThat(board.generation()).isNotNull();
+        assertThat(board.generation().status()).isEqualTo("FAILED");
+        assertThat(board.generation().message()).contains("生成超时");
+        assertThat(board.generation().timeoutAt()).isNotNull();
+        assertThat(requirement.getStatus()).isEqualTo("待需求评审");
+    }
+
+    @Test
+    void staleRunningJobIsFailedFromStartedAt() {
+        ArtifactGenerationJob job = pendingJob(Instant.now().minus(Duration.ofMinutes(2)));
+        job.setStatus(ArtifactGenerationJob.RUNNING);
+        job.setStartedAt(Instant.now().minus(Duration.ofMinutes(16)));
+        job.setHeartbeatAt(job.getStartedAt());
+        jobs.add(job);
+
+        assertThat(service.failStaleRunningJobs(Duration.ofMinutes(15))).isEqualTo(1);
+        assertThat(job.getStatus()).isEqualTo("FAILED");
+        assertThat(job.getErrorMessage()).contains("生成超时");
+    }
+
+    @Test
+    void freshJobsAreNotExpired() {
+        ArtifactGenerationJob pending = pendingJob(Instant.now().minus(Duration.ofMinutes(2)));
+        ArtifactGenerationJob running = pendingJob(Instant.now().minus(Duration.ofMinutes(20)));
+        running.setId("job-running");
+        running.setStatus(ArtifactGenerationJob.RUNNING);
+        running.setStartedAt(Instant.now().minus(Duration.ofMinutes(3)));
+        running.setHeartbeatAt(running.getStartedAt());
+        jobs.add(pending);
+        jobs.add(running);
+
+        assertThat(service.failStaleRunningJobs(Duration.ofMinutes(15))).isZero();
+        assertThat(pending.getStatus()).isEqualTo("PENDING");
+        assertThat(running.getStatus()).isEqualTo("RUNNING");
+    }
+
+    @Test
+    void boardExpiresStaleJobWithoutWaitingForWorker() {
+        requirement.setStatus("待需求评审");
+        jobs.add(pendingJob(Instant.now().minus(Duration.ofMinutes(16))));
+
+        var board = service.board(user, REQ);
+        assertThat(jobs.get(0).getStatus()).isEqualTo("FAILED");
+        assertThat(board.generation().status()).isEqualTo("FAILED");
+        assertThat(board.generation().error()).contains("生成超时");
+        assertThat(board.currentArtifactKey()).isEqualTo("REQUIREMENT");
+        assertThat(requirement.getStatus()).isEqualTo("待需求评审");
+    }
+
+    @Test
+    void processJobDoesNotPersistAfterTimeoutFailure() {
+        when(requirementService.confirmAnalysis(eq(user), eq(REQ), any(ConfirmAnalysisRequest.class)))
+                .thenAnswer(advance("待需求评审"));
+        when(lifecycleService.reviewRequirement(eq(user), eq(REQ), any(ReviewDecisionRequest.class)))
+                .thenAnswer(advance("设计中"));
+        var result = service.confirm(
+                user, REQ, "REQUIREMENT", new ConfirmArtifactRequest("需求说明", "需求正文", null, List.of("实现页面"), null, null, null));
+        assertThat(result.board().generation().status()).isEqualTo("PENDING");
+
+        when(aiDraftService.generate(eq(user), any(GenerateDraftRequest.class))).thenAnswer(inv -> {
+            ArtifactGenerationJob job = jobs.get(0);
+            job.setStatus(ArtifactGenerationJob.FAILED);
+            job.setErrorMessage("生成超时（超过 15 分钟仍未完成）");
+            job.setFinishedAt(Instant.now());
+            return new DraftView(
+                    "PROTOTYPE_HTML",
+                    "<!DOCTYPE html><html><body><h1>迟到的结果</h1><button>进入</button></body></html>",
+                    "prov-1",
+                    "model-1");
+        });
+
+        service.processJob(jobs.get(0).getId());
+
+        assertThat(jobs.get(0).getStatus()).isEqualTo("FAILED");
+        assertThat(artifacts).isEmpty();
+        assertThat(service.board(user, REQ).currentArtifactKey()).isEqualTo("REQUIREMENT");
+        verify(lifecycleService, never()).reviewRequirement(any(), any(), any());
+    }
+
+    private static ArtifactGenerationJob pendingJob(Instant createdAt) {
+        ArtifactGenerationJob job = new ArtifactGenerationJob();
+        job.setId("job-stale");
+        job.setRequirementId(REQ);
+        job.setFromArtifactKey("REQUIREMENT");
+        job.setToArtifactKey("PROTOTYPE");
+        job.setJobType(ArtifactGenerationJob.GENERATE_NEXT);
+        job.setStatus(ArtifactGenerationJob.PENDING);
+        job.setRequestedBy("u1");
+        job.setCreatedAt(createdAt);
+        return job;
     }
 
     private static RequirementArtifact prototype(int version, String html) {
