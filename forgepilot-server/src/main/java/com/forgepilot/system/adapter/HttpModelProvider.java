@@ -16,6 +16,7 @@ import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -28,6 +29,12 @@ import org.springframework.web.server.ResponseStatusException;
 public class HttpModelProvider implements ModelProviderPort {
 
     private static final Logger log = LoggerFactory.getLogger(HttpModelProvider.class);
+
+    /** 原型 HTML 等长输出会先消耗大量 reasoning tokens，8192 很容易被用尽。 */
+    static final int DEFAULT_MAX_OUTPUT_TOKENS = 32768;
+
+    /** 完整原型在 32k 限额下实测约 150 秒；冷启动可能更长，90 秒会把已生成完的结果切断。 */
+    static final Duration REQUEST_TIMEOUT = Duration.ofSeconds(300);
 
     private final ModelProviderMapper modelProviderMapper;
     private final IntegrationSecretMapper integrationSecretMapper;
@@ -135,7 +142,7 @@ public class HttpModelProvider implements ModelProviderPort {
             Map<String, Object> responses = new LinkedHashMap<>();
             responses.put("model", modelId);
             responses.put("input", prompt);
-            responses.put("max_output_tokens", 8192);
+            responses.put("max_output_tokens", DEFAULT_MAX_OUTPUT_TOKENS);
             body = responses;
         } else {
             path = root + "/chat/completions";
@@ -143,14 +150,14 @@ public class HttpModelProvider implements ModelProviderPort {
             chat.put("model", modelId);
             chat.put("messages", List.of(Map.of("role", "user", "content", prompt)));
             chat.put("temperature", 0.3);
-            chat.put("max_tokens", 8192);
+            chat.put("max_tokens", DEFAULT_MAX_OUTPUT_TOKENS);
             body = chat;
         }
         String scope = conversationScope(conversationKey, provider.getId(), modelId);
         HttpRequest.Builder builder = HttpRequest.newBuilder(URI.create(path))
                 .header("Authorization", "Bearer " + apiKey)
                 .header("Content-Type", "application/json")
-                .timeout(Duration.ofSeconds(90))
+                .timeout(REQUEST_TIMEOUT)
                 .POST(HttpRequest.BodyPublishers.ofString(objectMapper.writeValueAsString(body)));
         UpstreamRequestHeaders.apply(builder, provider.getBaseUrl(), provider.getProviderType(), scope);
         HttpRequest httpRequest = builder.build();
@@ -188,9 +195,18 @@ public class HttpModelProvider implements ModelProviderPort {
         JsonNode choices = root.path("choices");
         if (choices.isArray() && !choices.isEmpty()) {
             JsonNode first = choices.get(0);
-            String fromMessage = textOf(first.path("message").get("content"));
+            JsonNode message = first.path("message");
+            String fromMessage = textOf(message.get("content"));
             if (fromMessage.isBlank()) {
-                fromMessage = textOf(first.path("message").get("text"));
+                fromMessage = textOf(message.get("text"));
+            }
+            if (fromMessage.isBlank()) {
+                // OpenCode Go / DeepSeek V4 偶发把最终答复放到 reasoning_content，content 为空。
+                fromMessage = firstNonBlank(
+                        textOf(message.get("reasoning_content")),
+                        textOf(message.get("reasoning")),
+                        textOf(first.get("reasoning_content")),
+                        textOf(first.get("reasoning")));
             }
             if (!fromMessage.isBlank()) {
                 return fromMessage;
@@ -317,10 +333,95 @@ public class HttpModelProvider implements ModelProviderPort {
                 shape.append(names.next());
                 first = false;
             }
+            appendChoiceShape(shape, root.path("choices"));
+            appendUsageShape(shape, root.get("usage"));
             shape.append("）");
             return shape.toString();
         } catch (Exception ex) {
             return "（响应无法解析为 JSON：" + sanitized + "）";
+        }
+    }
+
+    private static String firstNonBlank(String... values) {
+        if (values == null) {
+            return "";
+        }
+        for (String value : values) {
+            if (value != null && !value.isBlank()) {
+                return value;
+            }
+        }
+        return "";
+    }
+
+    private static void appendChoiceShape(StringBuilder shape, JsonNode choices) {
+        if (shape == null || choices == null || !choices.isArray() || choices.isEmpty()) {
+            return;
+        }
+        JsonNode first = choices.get(0);
+        if (first == null || !first.isObject()) {
+            return;
+        }
+        String finish = textOf(first.get("finish_reason"));
+        if (finish.isBlank()) {
+            finish = textOf(first.get("finishReason"));
+        }
+        if (!finish.isBlank()) {
+            shape.append(" finish_reason=").append(finish);
+        }
+        JsonNode message = first.get("message");
+        if (message != null && message.isObject()) {
+            shape.append(" message_keys=").append(joinFieldNames(message));
+            appendTextFieldLength(shape, "content", message.get("content"));
+            appendTextFieldLength(shape, "reasoning_content", message.get("reasoning_content"));
+            appendTextFieldLength(shape, "reasoning", message.get("reasoning"));
+        } else {
+            appendTextFieldLength(shape, "content", first.get("text"));
+        }
+    }
+
+    private static void appendUsageShape(StringBuilder shape, JsonNode usage) {
+        if (shape == null || usage == null || !usage.isObject()) {
+            return;
+        }
+        if (usage.has("completion_tokens")) {
+            shape.append(" completion_tokens=").append(usage.get("completion_tokens").asInt());
+        }
+        JsonNode details = usage.get("completion_tokens_details");
+        if (details != null && details.has("reasoning_tokens")) {
+            shape.append(" reasoning_tokens=").append(details.get("reasoning_tokens").asInt());
+        }
+    }
+
+    private static String joinFieldNames(JsonNode node) {
+        if (node == null || !node.isObject()) {
+            return "";
+        }
+        StringBuilder names = new StringBuilder();
+        var fields = node.fieldNames();
+        while (fields.hasNext()) {
+            if (!names.isEmpty()) {
+                names.append(",");
+            }
+            names.append(fields.next());
+        }
+        return names.toString();
+    }
+
+    private static void appendTextFieldLength(StringBuilder shape, String name, JsonNode node) {
+        if (shape == null || name == null || node == null || node.isMissingNode()) {
+            return;
+        }
+        if (node.isNull()) {
+            shape.append(" ").append(name).append("=null");
+            return;
+        }
+        if (node.isTextual()) {
+            shape.append(" ").append(name).append("_len=").append(node.asText("").length());
+            return;
+        }
+        if (node.isArray() || node.isObject()) {
+            shape.append(" ").append(name).append("_type=").append(node.getNodeType().name().toLowerCase(Locale.ROOT));
         }
     }
 

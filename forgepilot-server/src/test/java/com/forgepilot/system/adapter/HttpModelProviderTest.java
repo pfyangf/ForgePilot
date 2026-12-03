@@ -42,6 +42,42 @@ class HttpModelProviderTest {
     }
 
     @Test
+    void extractTextFallsBackToReasoningContentWhenContentEmpty() throws Exception {
+        assertThat(HttpModelProvider.extractText(
+                        "{\"choices\":[{\"message\":{\"role\":\"assistant\",\"content\":\"\",\"reasoning_content\":\"最终答复\"}}]}"))
+                .isEqualTo("最终答复");
+        assertThat(HttpModelProvider.extractText(
+                        "{\"choices\":[{\"message\":{\"content\":null,\"reasoning\":\"备用推理正文\"}}]}"))
+                .isEqualTo("备用推理正文");
+    }
+
+    @Test
+    void extractTextPrefersContentOverReasoning() throws Exception {
+        assertThat(HttpModelProvider.extractText(
+                        "{\"choices\":[{\"message\":{\"content\":\"可见正文\",\"reasoning_content\":\"思考过程\"}}]}"))
+                .isEqualTo("可见正文");
+    }
+
+    @Test
+    void summarizeShapeReportsLengthsAndFinishReasonWithoutBody() {
+        String shape = HttpModelProvider.summarizeShape(
+                "{\"id\":\"chatcmpl-1\",\"object\":\"chat.completion\",\"created\":1,\"model\":\"deepseek-v4.1-flash\","
+                        + "\"choices\":[{\"finish_reason\":\"length\",\"message\":{\"role\":\"assistant\",\"content\":\"\","
+                        + "\"reasoning_content\":\"secret-body-should-not-appear\"}}],"
+                        + "\"usage\":{\"completion_tokens\":8192,\"completion_tokens_details\":{\"reasoning_tokens\":8192}}}",
+                "sk-test-key");
+        assertThat(shape)
+                .contains("keys=id,object,created,model,choices,usage")
+                .contains("finish_reason=length")
+                .contains("message_keys=role,content,reasoning_content")
+                .contains("content_len=0")
+                .contains("reasoning_content_len=29")
+                .contains("completion_tokens=8192")
+                .contains("reasoning_tokens=8192")
+                .doesNotContain("secret-body-should-not-appear");
+    }
+
+    @Test
     void normalizeApiKeyStripsWhitespaceAndBom() {
         assertThat(HttpModelProvider.normalizeApiKey("  sk-orca-demo  \n")).isEqualTo("sk-orca-demo");
         assertThat(HttpModelProvider.normalizeApiKey("\uFEFFsk-orca-demo")).isEqualTo("sk-orca-demo");
