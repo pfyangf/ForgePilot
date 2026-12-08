@@ -59,6 +59,18 @@ describe('listPrototypePages', () => {
     ])
   })
 
+
+  it('dedupes nested wrappers that share the same heading label', () => {
+    const html = `<html><body>
+      <section data-page="board-wrap"><h2>对局棋盘</h2><div id="board" data-page="board"><h2>对局棋盘</h2></div></section>
+      <section data-page="info"><h2>对局信息</h2></section>
+    </body></html>`
+    expect(listPrototypePages(html)).toEqual([
+      { id: 'board-wrap', label: '对局棋盘' },
+      { id: 'info', label: '对局信息' },
+    ])
+  })
+
   it('falls back to 当前屏 when nothing useful is marked', () => {
     expect(listPrototypePages('<html><body><p>hello</p></body></html>')).toEqual([
       { id: 'main', label: '当前屏' },

@@ -134,8 +134,11 @@ export function listPrototypePages(html: string): PrototypePageRef[] {
     const cleanId = (id || '').trim()
     if (!cleanId || seen.has(cleanId) || NOISE_ID.test(cleanId)) return
     if (!prefer && WIDGET_ID.test(cleanId)) return
+    const label = headingLabel(slice, cleanId)
+    // Same readable title usually means nested wrappers of one screen.
+    if (found.some((page) => page.label === label)) return
     seen.add(cleanId)
-    found.push({ id: cleanId, label: headingLabel(slice, cleanId) })
+    found.push({ id: cleanId, label })
   }
 
   let match: RegExpExecArray | null
