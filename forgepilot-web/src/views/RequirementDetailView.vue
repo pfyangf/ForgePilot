@@ -122,8 +122,6 @@
         :requirement-id="id"
         :project-id="projectId"
         :item="focused!"
-        :current-artifact-key="board.currentArtifactKey"
-        :requirement-status="board.status"
         :generation="board.generation"
         @updated="onWorkbenchUpdated"
       />

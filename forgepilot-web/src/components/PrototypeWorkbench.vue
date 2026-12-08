@@ -155,14 +155,6 @@
       <el-button :disabled="!current || generating" :type="midMode === 'source' ? 'success' : 'default'" :loading="saving" @click="toggleEdit">
         {{ midMode === 'source' ? '完成编辑' : '编辑源码' }}
       </el-button>
-      <el-button
-        v-if="canRegenerate"
-        :disabled="generating"
-        :loading="regenerating || generating"
-        @click="regenerateFromSpec"
-      >
-        {{ regenerateFailed ? '重试：根据需求说明重新生成' : '根据需求说明重新生成' }}
-      </el-button>
       <span style="flex: 1"></span>
       <HelpTip :text="HELP.prototypeActions" />
       <el-button v-if="current && item.confirmable" type="primary" :disabled="generating" :loading="confirming" @click="confirm">
@@ -176,7 +168,7 @@
 import { computed, onMounted, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import { apiFetch } from '@/api/http'
-import { isFailureNotice, isRegenerateJob, sanitizeDisplayedNotice } from '@/domain/generationNotices'
+import { isFailureNotice, sanitizeDisplayedNotice } from '@/domain/generationNotices'
 import { SYNC_GENERATION_TIMEOUT_MS } from '@/domain/generationLock'
 import HelpTip from '@/components/HelpTip.vue'
 import { HELP } from '@/domain/help'
@@ -257,8 +249,6 @@ const props = defineProps<{
   requirementId: string
   projectId: string
   item: ArtifactItem
-  currentArtifactKey?: string
-  requirementStatus?: string
   generation?: GenerationState | null
 }>()
 
@@ -278,7 +268,6 @@ const uploading = ref(false)
 const revising = ref(false)
 const saving = ref(false)
 const confirming = ref(false)
-const regenerating = ref(false)
 const canvasDirty = ref(false)
 const canvasHtml = ref('')
 const fileInput = ref<HTMLInputElement | null>(null)
@@ -293,15 +282,7 @@ const current = computed(() => Boolean(workbench.value?.html || props.item.body)
 const generating = computed(
   () => props.generation?.status === 'PENDING' || props.generation?.status === 'RUNNING',
 )
-const regenerateFailed = computed(
-  () => props.generation?.status === 'FAILED' && isRegenerateJob(props.generation?.jobType),
-)
-const canRegenerate = computed(() => {
-  if (props.currentArtifactKey && props.currentArtifactKey !== 'PROTOTYPE') return false
-  if (props.requirementStatus === '已关闭' || props.requirementStatus === '已发布' || props.requirementStatus === '已取消') return false
-  return Boolean(current.value)
-})
-const busy = computed(() => revising.value || saving.value || confirming.value || uploading.value || regenerating.value || generating.value)
+const busy = computed(() => revising.value || saving.value || confirming.value || uploading.value || generating.value)
 const showingCurrent = computed(() => {
   const currentNo = workbench.value?.currentVersionNo
   return viewingVersion.value == null || currentNo == null || viewingVersion.value === currentNo
@@ -442,23 +423,6 @@ async function revise() {
     ElMessage.error(err instanceof Error ? err.message : '未能按意见更新原型')
   } finally {
     revising.value = false
-  }
-}
-
-async function regenerateFromSpec() {
-  if (!canRegenerate.value || generating.value) return
-  regenerating.value = true
-  try {
-    const result = await apiFetch<BoardPayload>(`/api/v1/requirements/${props.requirementId}/artifacts/PROTOTYPE/regenerate`, {
-      method: 'POST',
-    })
-    canvasDirty.value = false
-    emit('updated', result)
-    ElMessage.success(result.notices?.[0] || '已开始根据需求说明重新生成原型图')
-  } catch (err) {
-    ElMessage.error(err instanceof Error ? err.message : '未能重新生成原型图')
-  } finally {
-    regenerating.value = false
   }
 }
 
