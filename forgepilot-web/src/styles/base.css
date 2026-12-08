@@ -1750,36 +1750,33 @@ a {
   padding-bottom: 8px;
 }
 
-/* Prototype workbench: keep the 3-pane editor inside the visible content box so
-   a long chat history cannot stretch the page, canvas, or top bar. */
+/* Prototype workbench scroll zones (user rule):
+   - top chrome (breadcrumb, title, pipeline): natural height, never its own scroller
+   - middle 3-pane row: canvas and chat share one row height; only the chat message
+     list scrolls
+   - bottom document references: natural height, never its own scroller
+   The page itself grows with its content and the content area (.content) scrolls. */
 .fp-artifact-page.is-prototype {
+  --fp-proto-workspace-height: 640px;
   display: flex;
   flex-direction: column;
-  min-height: 0;
-  height: calc(100vh - var(--fp-header-height) - var(--fp-content-pad-y));
-  max-height: calc(100vh - var(--fp-header-height) - var(--fp-content-pad-y));
-  height: calc(100dvh - var(--fp-header-height) - var(--fp-content-pad-y));
-  max-height: calc(100dvh - var(--fp-header-height) - var(--fp-content-pad-y));
-  overflow: auto;
+  height: auto;
+  max-height: none;
+  overflow: visible;
   padding-bottom: 0;
 }
 
 .fp-artifact-page.is-prototype > .fp-artifact-chrome {
   flex: 0 0 auto;
-  min-height: 0;
-  max-height: max(200px, calc(100vh - var(--fp-header-height) - var(--fp-content-pad-y) - 640px));
-  max-height: max(200px, calc(100dvh - var(--fp-header-height) - var(--fp-content-pad-y) - 640px));
-  overflow: auto;
-  scrollbar-width: thin;
-  scrollbar-color: color-mix(in srgb, var(--fp-color-muted) 45%, transparent) transparent;
+  max-height: none;
+  overflow: visible;
 }
 
 .fp-artifact-page.is-prototype > .el-card.block {
-  flex: 1 1 auto;
-  min-height: 0;
+  flex: 0 0 auto;
   display: flex;
   flex-direction: column;
-  overflow: hidden;
+  overflow: visible;
 }
 
 .fp-artifact-page.is-prototype > .el-card.block .el-card__header {
@@ -1788,11 +1785,10 @@ a {
 }
 
 .fp-artifact-page.is-prototype > .el-card.block .el-card__body {
-  flex: 1 1 auto;
-  min-height: 0;
+  flex: 0 0 auto;
   display: flex;
   flex-direction: column;
-  overflow: hidden;
+  overflow: visible;
   padding: 12px 16px 10px;
 }
 
@@ -1802,37 +1798,40 @@ a {
 }
 
 .fp-artifact-page.is-prototype .fp-artifact-layout {
-  flex: 1 1 auto;
-  min-height: 0;
-  height: 100%;
-  overflow: hidden;
+  flex: 0 0 auto;
+  height: auto;
+  overflow: visible;
 }
 
 .fp-artifact-page.is-prototype .fp-artifact-layout.is-stacked {
-  grid-template-rows: minmax(0, 1fr) auto;
+  grid-template-rows: auto auto;
   align-items: stretch;
 }
 
 .fp-artifact-page.is-prototype .fp-artifact-main {
   display: flex;
   flex-direction: column;
-  min-height: 0;
-  overflow: hidden;
+  overflow: visible;
 }
 
 .fp-artifact-page.is-prototype .fp-proto {
-  flex: 1 1 auto;
-  min-height: 0;
-  overflow: hidden;
-  height: 100%;
+  flex: 0 0 auto;
+  height: auto;
+  overflow: visible;
+}
+
+.fp-artifact-page.is-prototype .fp-proto__workspace {
+  flex: 0 0 auto;
+  height: var(--fp-proto-workspace-height);
+  min-height: var(--fp-proto-workspace-height);
 }
 
 .fp-artifact-page.is-prototype .fp-doc-refs {
-  max-height: 72px;
-  overflow: auto;
+  max-height: none;
+  overflow: visible;
   position: static;
-  padding: 8px 12px 6px;
 }
+
 .fp-artifact-doc {
   padding-bottom: 24px;
 }
@@ -2184,6 +2183,7 @@ html.light .content {
   }
   .fp-artifact-page.is-prototype .fp-doc-refs {
     max-height: none;
+    overflow: visible;
   }
   .fp-proto__workspace {
     grid-template-columns: 1fr;
@@ -2191,9 +2191,12 @@ html.light .content {
     min-height: 0;
     overflow: visible;
   }
+  .fp-artifact-page.is-prototype .fp-proto__workspace {
+    height: auto;
+  }
   .fp-proto__frame { min-height: 420px; }
   .fp-proto__thread {
-    max-height: min(70vh, 560px);
+    height: min(70vh, 560px);
   }
 }
 
