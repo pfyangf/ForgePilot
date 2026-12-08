@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { CANVAS_LICENSE, composePrototypeHtml, parsePrototypeHtml } from './prototypeCanvas'
+import { CANVAS_LICENSE, buildLocalEditInstruction, composePrototypeHtml, listPrototypePages, parsePrototypeHtml, withPreviewPickScript } from './prototypeCanvas'
 
 describe('prototypeCanvas', () => {
   it('keeps GrapesJS on a production-free license', () => {
@@ -42,5 +42,52 @@ describe('prototypeCanvas', () => {
     )
     expect(parsed.scripts).toEqual(['var ok=1'])
     expect(composePrototypeHtml(parsed)).not.toContain('evil.example')
+  })
+})
+
+describe('listPrototypePages', () => {
+  it('prefers data-page screens over widget ids', () => {
+    const html = `<!DOCTYPE html><html><body>
+      <div id="app">
+        <section data-page="home"><h1>首页</h1><span id="turnLabel">回合</span></section>
+        <section data-page="settings"><h2>设置</h2></section>
+      </div>
+    </body></html>`
+    expect(listPrototypePages(html)).toEqual([
+      { id: 'home', label: '首页' },
+      { id: 'settings', label: '设置' },
+    ])
+  })
+
+  it('falls back to 当前屏 when nothing useful is marked', () => {
+    expect(listPrototypePages('<html><body><p>hello</p></body></html>')).toEqual([
+      { id: 'main', label: '当前屏' },
+    ])
+  })
+})
+
+describe('local edit helpers', () => {
+  it('builds a local-edit instruction with the selected outerHTML', () => {
+    const instruction = buildLocalEditInstruction('改成绿色', {
+      tag: 'button',
+      id: 'undo',
+      className: 'btn',
+      dataPage: '',
+      selector: '#undo',
+      label: '悔棋',
+      outerHTML: '<button id="undo">悔棋</button>',
+    })
+    expect(instruction).toContain('【局部修改】')
+    expect(instruction).toContain('将修改：button#undo「悔棋」')
+    expect(instruction).toContain('<button id="undo">悔棋</button>')
+    expect(instruction.startsWith('改成绿色')).toBe(true)
+  })
+
+  it('injects the pick script once into preview html', () => {
+    const once = withPreviewPickScript('<!DOCTYPE html><html><body><div id="board"></div></body></html>')
+    expect(once).toContain('data-fp-pick="1"')
+    expect(once).toContain('fp-proto-host')
+    const twice = withPreviewPickScript(once)
+    expect(twice.match(/data-fp-pick="1"/g)?.length).toBe(1)
   })
 })

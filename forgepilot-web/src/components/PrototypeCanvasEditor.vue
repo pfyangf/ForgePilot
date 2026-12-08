@@ -31,6 +31,15 @@ const props = defineProps<{
 const emit = defineEmits<{
   change: [html: string]
   dirty: [value: boolean]
+  select: [value: {
+    tag: string
+    id: string
+    className: string
+    dataPage: string
+    selector: string
+    label: string
+    outerHTML: string
+  } | null]
 }>()
 
 const editorEl = ref<HTMLElement | null>(null)
@@ -166,6 +175,34 @@ function registerBlocks() {
   })
 }
 
+
+function describeComponent(component: any) {
+  const el = component?.getEl?.() as HTMLElement | undefined
+  const attrs = component?.getAttributes?.() || {}
+  const tag = String(component?.get?.('tagName') || el?.tagName || 'div').toLowerCase()
+  const id = String(attrs.id || el?.id || '')
+  const className = String(attrs.class || (typeof el?.className === 'string' ? el.className : '') || '')
+  const dataPage = String(attrs['data-page'] || el?.getAttribute?.('data-page') || '')
+  const label = String((el?.innerText || attrs['aria-label'] || attrs.title || tag || '').trim().replace(/\s+/g, ' ').slice(0, 80))
+  const selector = id
+    ? `#${id}`
+    : dataPage
+      ? `[data-page="${dataPage}"]`
+      : className
+        ? `${tag}.${className.trim().split(/\s+/)[0]}`
+        : tag
+  const outerHTML = String((el?.outerHTML || component?.toHTML?.() || '').slice(0, 2500))
+  return { tag, id, className, dataPage, selector, label: label || tag, outerHTML }
+}
+
+function emitSelection(component: any | undefined) {
+  if (!component) {
+    emit('select', null)
+    return
+  }
+  emit('select', describeComponent(component))
+}
+
 async function initEditor() {
   if (!editorEl.value) return
   const [{ default: grapesjs }, { default: zh }] = await Promise.all([
@@ -217,6 +254,8 @@ async function initEditor() {
   registerBlocks()
   addAssets()
   editor.on('update', () => emitChange())
+  editor.on('component:selected', (component) => emitSelection(component))
+  editor.on('component:deselected', () => emitSelection(undefined))
   editor.on('undo', () => refreshHistory())
   editor.on('redo', () => refreshHistory())
   editor.on('change:device', () => {

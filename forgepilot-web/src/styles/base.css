@@ -2060,6 +2060,77 @@ html.light .content {
   color: var(--fp-color-ink);
   font-weight: 650;
 }
+
+.fp-proto__section-label {
+  margin: 0 0 8px;
+  font-size: 12px;
+  font-weight: 650;
+  color: var(--fp-color-muted);
+}
+.fp-proto__selection {
+  padding: 10px;
+  border: 1px solid var(--fp-color-border);
+  border-radius: 10px;
+  background: var(--fp-color-surface-2);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.fp-proto__selection-title {
+  font-size: 13px;
+  font-weight: 650;
+  color: var(--fp-color-ink);
+  word-break: break-all;
+}
+.fp-proto__linkish {
+  align-self: flex-start;
+  border: 0;
+  background: transparent;
+  color: var(--fp-color-primary-dark);
+  font: inherit;
+  font-size: 12px;
+  padding: 0;
+  cursor: pointer;
+}
+.fp-proto__tabs button.is-secondary:not(.is-active) {
+  color: var(--fp-color-muted);
+}
+.fp-proto__pick {
+  border: 1px solid var(--fp-color-border);
+  background: var(--fp-color-surface);
+  color: var(--fp-color-ink);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 650;
+  padding: 6px 10px;
+  border-radius: 8px;
+  cursor: pointer;
+}
+.fp-proto__pick.is-active {
+  background: var(--fp-color-primary-soft);
+  border-color: transparent;
+  color: var(--fp-color-primary-dark);
+}
+.fp-proto__target-chip {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: var(--fp-color-primary-soft);
+  color: var(--fp-color-primary-dark);
+  font-size: 12px;
+  font-weight: 650;
+}
+.fp-proto__target-chip button {
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
 .fp-proto__asset-group { margin-bottom: 14px; }
 .fp-proto__asset-group h4 {
   margin: 0 0 8px;
