@@ -110,6 +110,7 @@ export interface PrototypeSelection {
 
 const NOISE_ID = /^(gjs-|c\d+$|i\d+$|tmp-)/i
 const WIDGET_ID = /(Label|Btn|Button|Icon|Item|Badge|Chip|Tooltip)$/i
+const CHROME_ID = /^(topbar|navbar|header|footer|sidebar|toolbar)$/i
 
 /** Prefer readable screens/sections over GrapesJS component ids. */
 export function listPrototypePages(html: string): PrototypePageRef[] {
@@ -132,7 +133,7 @@ export function listPrototypePages(html: string): PrototypePageRef[] {
 
   function push(id: string, slice: string, prefer = false) {
     const cleanId = (id || '').trim()
-    if (!cleanId || seen.has(cleanId) || NOISE_ID.test(cleanId)) return
+    if (!cleanId || seen.has(cleanId) || NOISE_ID.test(cleanId) || CHROME_ID.test(cleanId)) return
     if (!prefer && WIDGET_ID.test(cleanId)) return
     const label = headingLabel(slice, cleanId)
     // Same readable title usually means nested wrappers of one screen.
