@@ -444,7 +444,7 @@ class ArtifactFlowServiceTest {
         proto.setSource("MODEL");
         artifacts.add(proto);
         when(aiDraftService.generate(eq(user), any(GenerateDraftRequest.class)))
-                .thenReturn(new DraftView("VISUAL_DESIGN", "# 设计稿\n视觉规范", "prov-1", "model-1"));
+                .thenReturn(new DraftView("VISUAL_DESIGN", "<!DOCTYPE html><html><body><h1>高保真设计稿</h1></body></html>", "prov-1", "model-1"));
 
         var result = service.confirm(
                 user,
@@ -464,8 +464,17 @@ class ArtifactFlowServiceTest {
         service.processJob(jobs.get(0).getId());
 
         verify(taskService, never()).create(any(), any(), any());
-        assertThat(service.board(user, REQ).currentArtifactKey()).isEqualTo("VISUAL_DESIGN");
+        var board = service.board(user, REQ);
+        assertThat(board.currentArtifactKey()).isEqualTo("VISUAL_DESIGN");
         assertThat(artifacts.stream().anyMatch(item -> "VISUAL_DESIGN".equals(item.getArtifactKey()))).isTrue();
+        RequirementArtifact visual = artifacts.stream()
+                .filter(item -> "VISUAL_DESIGN".equals(item.getArtifactKey()))
+                .reduce((a, b) -> b)
+                .orElseThrow();
+        assertThat(visual.getContentType()).isEqualTo("text/html");
+        assertThat(visual.getBody()).contains("<!DOCTYPE html>");
+        assertThat(board.current().contentType()).isEqualTo("text/html");
+        assertThat(board.current().workbench()).isNotNull();
     }
 
     @Test
@@ -864,4 +873,30 @@ class ArtifactFlowServiceTest {
                 SceneCatalog.FEATURE_KEYS,
                 0);
     }
+    @Test
+    void boardUsesRequirementSnapshotKeysWithoutUi() {
+        requirement.setStatus("待分析");
+        requirement.setArtifactKeys(
+                "[\"REQUIREMENT\",\"DESIGN\",\"CODING_PR\",\"TEST\",\"ACCEPTANCE\",\"RELEASE\"]");
+        var board = service.board(user, REQ);
+        assertThat(board.scene().artifactKeys())
+                .doesNotContain("PROTOTYPE", "VISUAL_DESIGN")
+                .contains("DESIGN");
+        assertThat(board.current().confirmLabel()).contains("设计文档");
+    }
+
+    @Test
+    void fallbackVisualDesignProducesHtmlFromPrototype() {
+        Requirement req = new Requirement();
+        req.setTitle("五子棋");
+        String html = ArtifactFlowService.fallbackVisualDesign(
+                req,
+                "<!DOCTYPE html><html><head></head><body><div id=\"main\">原型</div></body></html>",
+                List.of(),
+                "timeout");
+        assertThat(html).contains("<!DOCTYPE html>");
+        assertThat(html).contains("fp-visual-states");
+        assertThat(html).doesNotContain("# 设计稿");
+    }
+
 }

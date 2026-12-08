@@ -10,6 +10,7 @@ import com.forgepilot.project.domain.AnalysisDraft;
 import com.forgepilot.project.domain.Project;
 import com.forgepilot.project.domain.Requirement;
 import com.forgepilot.project.artifact.SceneCatalog;
+import com.forgepilot.project.artifact.SceneConfigService;
 import com.forgepilot.project.lifecycle.RequirementLifecycleService;
 import com.forgepilot.project.lifecycle.RequirementLifecycleService.LifecycleBundle;
 import com.forgepilot.project.lifecycle.RequirementStatusMachine;
@@ -41,6 +42,7 @@ public class RequirementService {
     private final ActivityLogRecorder activityLogRecorder;
     private final TaskService taskService;
     private final RequirementLifecycleService lifecycleService;
+    private final SceneConfigService sceneConfigService;
 
     public RequirementService(
             RequirementMapper requirementMapper,
@@ -49,7 +51,8 @@ public class RequirementService {
             ProjectAccess projectAccess,
             ActivityLogRecorder activityLogRecorder,
             @Lazy TaskService taskService,
-            RequirementLifecycleService lifecycleService) {
+            RequirementLifecycleService lifecycleService,
+            SceneConfigService sceneConfigService) {
         this.requirementMapper = requirementMapper;
         this.analysisDraftMapper = analysisDraftMapper;
         this.codingTaskMapper = codingTaskMapper;
@@ -57,6 +60,7 @@ public class RequirementService {
         this.activityLogRecorder = activityLogRecorder;
         this.taskService = taskService;
         this.lifecycleService = lifecycleService;
+        this.sceneConfigService = sceneConfigService;
     }
 
     public List<RequirementView> listByProject(AuthUser user, String projectId) {
@@ -103,7 +107,11 @@ public class RequirementService {
         requirement.setAcceptance(blankToNull(request.acceptance()));
         requirement.setPriority(request.priority() == null || request.priority().isBlank() ? "MEDIUM" : request.priority());
         requirement.setOwnerId(request.ownerId() == null || request.ownerId().isBlank() ? user.userId() : request.ownerId());
-        requirement.setSceneKey(SceneCatalog.normalizeScene(request.sceneKey()));
+        String sceneKey = SceneCatalog.normalizeScene(request.sceneKey());
+        requirement.setSceneKey(sceneKey);
+        var scene = sceneConfigService.requireEnabled(project, sceneKey);
+        java.util.List<String> keys = SceneCatalog.snapshotKeys(sceneKey, scene.artifactKeys(), request.involvesUi());
+        requirement.setArtifactKeys(SceneConfigService.writeKeys(keys));
         requirement.setStatus("待分析");
         requirement.setStatusLocked(false);
         requirement.setCreatedBy(user.userId());

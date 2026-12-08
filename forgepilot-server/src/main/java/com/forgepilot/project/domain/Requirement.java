@@ -26,6 +26,8 @@ public class Requirement {
     private String priority;
     private String ownerId;
     private String sceneKey;
+    /** JSON array of artifact keys snapped at create; null = use project scene. */
+    private String artifactKeys;
     private String createdBy;
     private String closedFromStatus;
     private String closedReason;

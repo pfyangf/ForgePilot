@@ -230,7 +230,7 @@ public class SceneConfigService {
                 || request.defaultModelId() != null;
     }
 
-    static List<String> sanitizeKeys(String sceneKey, List<String> keys) {
+    public static List<String> sanitizeKeys(String sceneKey, List<String> keys) {
         LinkedHashSet<String> allowed = new LinkedHashSet<>(SceneCatalog.defaultKeys(sceneKey));
         allowed.addAll(SceneCatalog.FEATURE_OPTIONAL_KEYS);
         allowed.add(SceneCatalog.DESIGN);
@@ -259,7 +259,7 @@ public class SceneConfigService {
         return List.copyOf(next);
     }
 
-    static List<String> readKeys(String json, String sceneKey) {
+    public static List<String> readKeys(String json, String sceneKey) {
         if (json == null || json.isBlank()) {
             return SceneCatalog.defaultKeys(sceneKey);
         }
@@ -271,7 +271,7 @@ public class SceneConfigService {
         }
     }
 
-    static String writeKeys(List<String> keys) {
+    public static String writeKeys(List<String> keys) {
         try {
             return JSON.writeValueAsString(keys);
         } catch (Exception ex) {

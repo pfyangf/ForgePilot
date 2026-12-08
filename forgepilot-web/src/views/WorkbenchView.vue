@@ -232,6 +232,12 @@
             <el-option v-for="item in scenes" :key="item.sceneKey" :label="item.name" :value="item.sceneKey" />
           </el-select>
         </el-form-item>
+        <el-form-item v-if="createForm.sceneKey === 'FEATURE'" label="涉及界面">
+          <div class="fp-involves-ui">
+            <el-switch v-model="createForm.involvesUi" active-text="有界面" inactive-text="无界面" />
+            <HelpTip :text="HELP.involvesUi" />
+          </div>
+        </el-form-item>
         <el-form-item label="标题" required>
           <el-input v-model="createForm.title" maxlength="256" />
         </el-form-item>
@@ -278,7 +284,7 @@ const showCreate = ref(false)
 const creating = ref(false)
 const projects = computed(() => projectsStore.items)
 const scenes = ref<Array<{ sceneKey: string; name: string; enabled?: boolean }>>([])
-const createForm = ref({ projectId: '', sceneKey: 'FEATURE', title: '', description: '' })
+const createForm = ref({ projectId: '', sceneKey: 'FEATURE', involvesUi: true, title: '', description: '' })
 
 const headingCount = computed(() => store.waitingActionCount || store.inboxItems.length)
 
@@ -548,6 +554,7 @@ async function startRequirement() {
         title: createForm.value.title.trim(),
         description: createForm.value.description,
         sceneKey: createForm.value.sceneKey || 'FEATURE',
+        involvesUi: createForm.value.sceneKey === 'BUGFIX' ? undefined : createForm.value.involvesUi,
       }),
     })
     try {
@@ -561,6 +568,7 @@ async function startRequirement() {
     showCreate.value = false
     createForm.value.title = ''
     createForm.value.description = ''
+    createForm.value.involvesUi = true
     ElMessage.success('已按场景生成说明，请确认或修改')
     await router.push(`/requirements/${created.id}`)
   } catch (err) {
@@ -674,5 +682,11 @@ onUnmounted(() => {
   display: inline-flex;
   align-items: center;
   gap: 6px;
+}
+
+.fp-involves-ui {
+  display: flex;
+  align-items: center;
+  gap: 8px;
 }
 </style>

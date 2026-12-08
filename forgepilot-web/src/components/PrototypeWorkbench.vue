@@ -287,6 +287,7 @@ interface BoardPayload {
 const props = defineProps<{
   requirementId: string
   projectId: string
+  artifactKey?: string
   item: ArtifactItem
   generation?: GenerationState | null
 }>()
@@ -316,6 +317,7 @@ const previewFrame = ref<HTMLIFrameElement | null>(null)
 const pickMode = ref(false)
 const selection = ref<PrototypeSelection | null>(null)
 
+const artifactKey = computed(() => props.artifactKey || props.item.key || 'PROTOTYPE')
 const workbench = computed(() => props.item.workbench || null)
 const versions = computed(() => workbench.value?.versions || [])
 const messages = computed(() => workbench.value?.messages || [])
@@ -485,7 +487,7 @@ async function insertAsset(asset: AssetItem) {
     if (canvasDirty.value) {
       await saveCanvas()
     }
-    const result = await apiFetch<BoardPayload>(`/api/v1/requirements/${props.requirementId}/artifacts/PROTOTYPE/insert-asset`, {
+    const result = await apiFetch<BoardPayload>(`/api/v1/requirements/${props.requirementId}/artifacts/${artifactKey.value}/insert-asset`, {
       method: 'POST',
       body: JSON.stringify({ assetId: asset.id }),
     })
@@ -536,7 +538,7 @@ async function revise() {
   revising.value = true
   try {
     const instruction = selection.value ? buildLocalEditInstruction(text, selection.value) : text
-    const result = await apiFetch<BoardPayload>(`/api/v1/requirements/${props.requirementId}/artifacts/PROTOTYPE/revise`, {
+    const result = await apiFetch<BoardPayload>(`/api/v1/requirements/${props.requirementId}/artifacts/${artifactKey.value}/revise`, {
       method: 'POST',
       body: JSON.stringify({ instruction, body: bodyForRequest() }),
       timeoutMs: SYNC_GENERATION_TIMEOUT_MS,
@@ -564,7 +566,7 @@ async function saveCanvas() {
   if (generating.value) return
   saving.value = true
   try {
-    const result = await apiFetch<BoardPayload>(`/api/v1/requirements/${props.requirementId}/artifacts/PROTOTYPE/save`, {
+    const result = await apiFetch<BoardPayload>(`/api/v1/requirements/${props.requirementId}/artifacts/${artifactKey.value}/save`, {
       method: 'POST',
       body: JSON.stringify({ body: bodyForRequest() }),
     })
@@ -598,7 +600,7 @@ async function confirm() {
   }
   confirming.value = true
   try {
-    const result = await apiFetch<BoardPayload>(`/api/v1/requirements/${props.requirementId}/artifacts/PROTOTYPE/confirm`, {
+    const result = await apiFetch<BoardPayload>(`/api/v1/requirements/${props.requirementId}/artifacts/${artifactKey.value}/confirm`, {
       method: 'POST',
       body: JSON.stringify({ body: bodyForRequest() }),
     })

@@ -187,7 +187,7 @@ public class ArtifactFlowService {
                         requirement,
                         key,
                         request.body(),
-                        SceneCatalog.PROTOTYPE.equals(key) ? "text/html" : "text/markdown",
+                        contentTypeForPersist(key, request.body(), currentArtifact(requirement.getId(), key)),
                         "USER_EDIT",
                         null);
             }
@@ -231,11 +231,11 @@ public class ArtifactFlowService {
                         currentPrototypeHtml(requirement.getId()),
                         conventionsFor(user, requirement, key),
                         reason);
-                persistVersion(user, requirement, key, body, "text/markdown", "FALLBACK", reason);
+                persistVersion(user, requirement, key, body, contentTypeForPersist(key, body, null), "FALLBACK", reason);
                 persisted = true;
                 notices.add("模型未能生成设计稿"
                         + (notBlank(reason) ? "：" + reason : "")
-                        + "。已根据已确认原型和适用规约整理一版本地草稿。");
+                        + "。已根据已确认原型整理一份可预览的本地草稿。");
             } else {
                 body = currentBody;
                 notices.add("未能按意见重新生成"
@@ -291,7 +291,7 @@ public class ArtifactFlowService {
                             currentPrototypeHtml(requirement.getId()),
                             conventionsFor(user, requirement, key),
                             generated.error());
-                    persistVersion(user, requirement, key, fallback, "text/markdown", "FALLBACK", generated.error());
+                    persistVersion(user, requirement, key, fallback, contentTypeForPersist(key, fallback, null), "FALLBACK", generated.error());
                 } else if (SceneCatalog.DESIGN.equals(key)) {
                     String fallback = fallbackDesign(requirement, currentBody, conventionsFor(user, requirement, key), generated.error());
                     persistGenerated(user, requirement, key, fallback, generated.error());
@@ -316,7 +316,7 @@ public class ArtifactFlowService {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "目前只支持根据需求说明重新生成原型图");
         }
         Project project = projectAccess.requireProjectMember(user, requirement.getProjectId());
-        List<String> keys = sceneConfigService.requireEnabled(project, requirement.getSceneKey()).artifactKeys();
+        List<String> keys = sceneKeys(user, requirement);
         String current = resolveCurrentKey(requirement, keys);
         if (!SceneCatalog.PROTOTYPE.equals(current)) {
             throw new ResponseStatusException(
@@ -350,32 +350,37 @@ public class ArtifactFlowService {
                 List.of("正在根据需求说明重新生成原型图。完成后会新增一版并切换过去；失败则保留当前画布和已有版本。不会进入下一环节，也不会开始编码。"));
     }
 
-    public ArtifactActionResult insertAsset(AuthUser user, String requirementId, InsertAssetRequest request) {
+    public ArtifactActionResult insertAsset(
+            AuthUser user, String requirementId, String artifactKey, InsertAssetRequest request) {
         Requirement requirement = requireOpen(user, requirementId);
         rejectIfBusy(requirement.getId());
+        String key = normalizeKey(user, requirement, artifactKey == null ? SceneCatalog.PROTOTYPE : artifactKey);
+        if (!SceneCatalog.isHtmlKey(key)) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "只有可预览的 HTML 生成物支持插入素材");
+        }
         if (request == null || !notBlank(request.assetId())) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "请选择要插入的素材");
         }
-        String html = currentBody(requirement, SceneCatalog.PROTOTYPE);
+        String html = currentBody(requirement, key);
         if (!notBlank(html)) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "还没有可写入的原型图，请先生成一版");
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "还没有可写入的" + SceneCatalog.label(key) + "，请先生成一版");
         }
         AssetLibraryItem item = assetLibraryService.requireInScope(user, requirement.getProjectId(), request.assetId());
         var applied = assetLibraryService.apply(html, item);
         List<String> notices = new ArrayList<>();
         if (!applied.applied()) {
-            notices.add(applied.message() == null ? "当前原型不方便自动应用该素材，请改用直接编辑。" : applied.message());
+            notices.add(applied.message() == null ? "当前稿不方便自动应用该素材，请改用直接编辑。" : applied.message());
             return new ArtifactActionResult(board(user, requirementId), null, null, notices);
         }
-        persistVersion(user, requirement, SceneCatalog.PROTOTYPE, applied.html(), "text/html", "ASSET", applied.message());
+        persistVersion(user, requirement, key, applied.html(), "text/html", "ASSET", applied.message());
         appendMessage(
                 user,
                 requirement,
-                SceneCatalog.PROTOTYPE,
+                key,
                 "system",
                 applied.message(),
-                currentVersionNo(requirement.getId(), SceneCatalog.PROTOTYPE));
-        recordAction(user, requirement, "ARTIFACT_ASSET", "将素材「" + item.getName() + "」写入原型图");
+                currentVersionNo(requirement.getId(), key));
+        recordAction(user, requirement, "ARTIFACT_ASSET", "将素材「" + item.getName() + "」写入" + SceneCatalog.label(key));
         notices.add(applied.message());
         return new ArtifactActionResult(board(user, requirementId), null, null, notices);
     }
@@ -385,7 +390,7 @@ public class ArtifactFlowService {
         Requirement requirement = requireOpen(user, requirementId);
         String key = normalizeKey(user, requirement, artifactKey);
         Project project = projectAccess.requireProjectMember(user, requirement.getProjectId());
-        List<String> keys = sceneConfigService.requireEnabled(project, requirement.getSceneKey()).artifactKeys();
+        List<String> keys = sceneKeys(user, requirement);
         String current = resolveCurrentKey(requirement, keys);
         if (!key.equals(current) && !isLookbackConfirm(requirement, key)) {
             throw new ResponseStatusException(
@@ -625,7 +630,8 @@ public class ArtifactFlowService {
         boolean waitingApproval = tasks.stream().anyMatch(item -> "WAITING_APPROVAL".equals(item.status()));
         boolean openDefects = hasStatus(requirement.getId(), "OPEN", "IN_FIX");
         boolean fixedDefects = hasStatus(requirement.getId(), "FIXED");
-        List<String> keys = scene.artifactKeys();
+        List<String> keys = artifactKeysFor(requirement, scene);
+        SceneView sceneForBoard = withArtifactKeys(scene, keys);
         ArtifactGenerationJob job = latestJob(requirement.getId());
         String currentKey = resolveCurrentKey(requirement, keys);
         int currentIdx = keys.indexOf(currentKey);
@@ -675,7 +681,7 @@ public class ArtifactFlowService {
                 requirement.getTitle(),
                 requirement.getStatus(),
                 SceneCatalog.normalizeScene(requirement.getSceneKey()),
-                scene,
+                sceneForBoard,
                 currentKey,
                 current,
                 groups,
@@ -771,6 +777,13 @@ public class ArtifactFlowService {
                 && (SceneCatalog.isSpecKey(key)
                         || SceneCatalog.DESIGN.equals(key)
                         || SceneCatalog.isVersionedKey(key));
+        // Legacy Markdown 设计稿只读展示，不提供对话改 / 直接编辑。
+        if (editable && SceneCatalog.VISUAL_DESIGN.equals(key)) {
+            String ct = resolveDisplayContentType(requirement, key, body);
+            if (ct != null && ct.toLowerCase().contains("markdown")) {
+                editable = false;
+            }
+        }
         boolean confirmable = current
                 && !generating
                 && !RequirementStatusMachine.isReleased(requirement.getStatus())
@@ -780,7 +793,7 @@ public class ArtifactFlowService {
                 && !RequirementStatusMachine.isReleased(requirement.getStatus())) {
             confirmable = false;
         }
-        String contentType = SceneCatalog.PROTOTYPE.equals(key) ? "text/html" : "text/markdown";
+        String contentType = resolveDisplayContentType(requirement, key, body);
         return new ArtifactItemView(
                 key,
                 title,
@@ -793,7 +806,7 @@ public class ArtifactFlowService {
                 confirmable,
                 confirmLabelFor(key, keys, failed ? job : null),
                 hintFor(key, requirement.getStatus(), job),
-                SceneCatalog.isVersionedKey(key) ? workbenchFor(requirement.getId(), key, body) : null);
+                shouldAttachWorkbench(requirement, key, body) ? workbenchFor(requirement.getId(), key, body) : null);
     }
 
     private String bodyFor(Requirement requirement, RequirementDetailView detail, String key) {
@@ -969,10 +982,15 @@ public class ArtifactFlowService {
         } else if (SceneCatalog.DESIGN.equals(key)) {
             lifecycleService.saveDesignDocument(
                     user, requirement.getId(), new SaveDocumentRequest(requirement.getTitle() + " 设计文档", body));
-        } else if (SceneCatalog.PROTOTYPE.equals(key)) {
-            persistVersion(user, requirement, key, body, "text/html", notice != null ? "FALLBACK" : "MODEL", notice);
-        } else if (SceneCatalog.VISUAL_DESIGN.equals(key)) {
-            persistVersion(user, requirement, key, body, "text/markdown", notice != null ? "FALLBACK" : "MODEL", notice);
+        } else if (SceneCatalog.isHtmlKey(key) || SceneCatalog.isVersionedKey(key)) {
+            persistVersion(
+                    user,
+                    requirement,
+                    key,
+                    body,
+                    contentTypeForPersist(key, body, currentArtifact(requirement.getId(), key)),
+                    notice != null ? "FALLBACK" : "MODEL",
+                    notice);
         }
     }
 
@@ -1218,8 +1236,8 @@ public class ArtifactFlowService {
         }
         return switch (key) {
             case SceneCatalog.REQUIREMENT, SceneCatalog.DEFECT -> "系统已按场景生成说明。确认即可进入下一环节；要改就直接改原文，或在下面写一句修改意见。";
-            case SceneCatalog.PROTOTYPE -> "确认原型图后将进入设计稿，不会开始编码，也不会自动合并。可在画布上微调，或用对话继续改。";
-            case SceneCatalog.VISUAL_DESIGN -> "确认设计稿后将进入设计文档，不会开始编码。";
+            case SceneCatalog.PROTOTYPE -> "确认原型图后将进入设计稿（若本需求未涉及界面则进入设计文档），不会开始编码，也不会自动合并。可在预览里试玩，或用对话继续改。";
+            case SceneCatalog.VISUAL_DESIGN -> "设计稿是在已确认原型上的高保真可点击页面。确认后将进入设计文档，不会开始编码。旧的 Markdown 设计稿仅可只读查看。";
             case SceneCatalog.DESIGN -> "确认后将按项目已绑定的工具和仓库自动开始编码，不用再单独创建任务。";
             case SceneCatalog.CODING_PR, SceneCatalog.FIX_PR -> "编码完成后会出现 Draft PR。确认不会自动合并。";
             case SceneCatalog.TEST, SceneCatalog.REGRESSION -> "请确认测试结果。未通过时不会进入验收。";
@@ -1233,7 +1251,7 @@ public class ArtifactFlowService {
         return switch (key) {
             case SceneCatalog.DESIGN -> "请根据需求说明和适用规约写一份可直接确认的设计文档，必须包含：背景与目标、功能说明与页面结构、交互说明、技术方案、数据与校验、规范与约束、验收标准。「规范与约束」应引用适用的平台/租户/本项目规约文档（写明层次和标题），并补充与本需求相关的界面、代码和测试约束。不要把提交规则原文整段粘贴进正文。不要只重复需求原文，不要编造仓库或分支名。";
             case SceneCatalog.PROTOTYPE -> "请根据需求说明和素材库输出一份完整、可直接点击操作的单文件 HTML 界面原型。目标是用户能在预览里直接试玩的真实界面，而不是需求说明、规则文档、Markdown 或设计说明。使用苹果科技白+蓝，蓝色只做强调。用真实控件拼出完整布局（顶栏或对局信息、主操作区、状态反馈），文案写成产品用语，不要 Lorem ipsum、「标题一」「示例文字」。棋盘、按钮、输入、列表都必须是真实 DOM：五子棋必须用 15×15 个格子（button 或带 data-row/data-col 的单元格）画出可见棋盘，并显示当前行棋方、重开和悔棋，点击格子能落子。禁止输出 ...board...、省略号、此处为棋盘、空白 board 容器或只用文字描述棋盘。多页用真实链接或分区，不要写「这里跳转」。脚本写在 script 标签里并用事件监听，不要用内联 onclick。不要编造仓库或分支名。";
-            case SceneCatalog.VISUAL_DESIGN -> "请根据已确认的原型、需求说明和适用规约写一份可直接确认的设计稿，包含设计目标、页面结构、视觉规范、组件与状态、与原型的对应关系和规范与约束。「规范与约束」应引用适用规约文档的层次和标题，不要把提交规则原文整段粘贴进正文。不要编造仓库或分支名。";
+            case SceneCatalog.VISUAL_DESIGN -> "请在已确认的 HTML 原型基础上输出一份高保真、可直接点击预览的单文件 HTML 设计稿。只输出 HTML 文档本身，不要写 Markdown 视觉说明或技术方案。必须使用简体中文文案。视觉令牌为苹果科技白+蓝：页面 #F5F5F7，表面 #FFFFFF / #FAFAFC，分割线 #D2D2D7，文字 #1D1D1F / #6E6E73，主色 #007AFF，链接 #0071E3，悬停 #0A84FF。蓝色只做强调。在保持已确认流程与布局的前提下提高保真度，并为关键控件补齐真实状态（默认、悬停、禁用、空态、成功/错误等，按页面需要）。脚本写在 script 标签中并用事件监听，不要使用内联 onclick。每个主要区块加上 id 或 data-page。不要编造仓库或分支名。若用户给了当前稿和修改意见，请在当前稿上做增量修改后输出完整 HTML。";
             case SceneCatalog.DEFECT -> "请把缺陷现象、复现步骤和期望结果写清楚，便于直接开始修复。";
             default -> "请根据用户填写的标题和描述，生成结构清楚、可直接确认的需求说明。只写背景、目标、范围和待确认问题等需求内容，不要写入平台/公司/项目规约，也不要写「规范与约束」章节。";
         };
@@ -1675,7 +1693,7 @@ public class ArtifactFlowService {
                     return;
                 }
                 persistVersion(
-                        user, requirement, SceneCatalog.VISUAL_DESIGN, generated.text(), "text/markdown", "MODEL", null);
+                        user, requirement, SceneCatalog.VISUAL_DESIGN, generated.text(), contentTypeForPersist(SceneCatalog.VISUAL_DESIGN, generated.text(), null), "MODEL", null);
             }
         } else if (SceneCatalog.DESIGN.equals(toKey)) {
             if (currentDocumentBody(requirement.getId()) == null) {
@@ -2254,7 +2272,14 @@ public class ArtifactFlowService {
         }
         RequirementArtifact current = currentArtifact(requirement.getId(), SceneCatalog.VISUAL_DESIGN);
         if (current == null || !body.equals(current.getBody())) {
-            persistVersion(user, requirement, SceneCatalog.VISUAL_DESIGN, body, "text/markdown", "USER_EDIT", null);
+            persistVersion(
+                    user,
+                    requirement,
+                    SceneCatalog.VISUAL_DESIGN,
+                    body,
+                    contentTypeForPersist(SceneCatalog.VISUAL_DESIGN, body, current),
+                    "USER_EDIT",
+                    null);
         }
         markConfirmed(user, requirement.getId(), SceneCatalog.VISUAL_DESIGN);
         return enqueueGenerateNext(
@@ -2297,13 +2322,13 @@ public class ArtifactFlowService {
                 prototype);
         if (!generated.ok()) {
             String fallback = fallbackVisualDesign(requirement, prototype, conventionsFor(user, requirement, SceneCatalog.VISUAL_DESIGN), generated.error());
-            persistVersion(user, requirement, SceneCatalog.VISUAL_DESIGN, fallback, "text/markdown", "FALLBACK", generated.error());
+            persistVersion(user, requirement, SceneCatalog.VISUAL_DESIGN, fallback, contentTypeForPersist(SceneCatalog.VISUAL_DESIGN, fallback, null), "FALLBACK", generated.error());
             notices.add("模型未能生成设计稿"
                     + (notBlank(generated.error()) ? "：" + generated.error() : "")
                     + "。已根据已确认原型和适用规约整理一版本地草稿。");
             return;
         }
-        persistVersion(user, requirement, SceneCatalog.VISUAL_DESIGN, generated.text(), "text/markdown", "MODEL", null);
+        persistVersion(user, requirement, SceneCatalog.VISUAL_DESIGN, generated.text(), contentTypeForPersist(SceneCatalog.VISUAL_DESIGN, generated.text(), null), "MODEL", null);
     }
 
     private GeneratedText generateForKey(
@@ -2377,7 +2402,8 @@ public class ArtifactFlowService {
             }
         }
         out.append(instruction == null ? "" : instruction);
-        if (SceneCatalog.PROTOTYPE.equals(key) && notBlank(currentBody)) {
+        if ((SceneCatalog.PROTOTYPE.equals(key) || SceneCatalog.VISUAL_DESIGN.equals(key)) && notBlank(currentBody)
+                && SceneCatalog.looksLikeHtml(currentBody)) {
             out.append("\n请在当前 HTML 上做增量修改，并输出完整的单文件 HTML。");
         }
         return out.toString();
@@ -2504,7 +2530,91 @@ public class ArtifactFlowService {
 
     private List<String> sceneKeys(AuthUser user, Requirement requirement) {
         Project project = projectAccess.requireProjectMember(user, requirement.getProjectId());
-        return sceneConfigService.requireEnabled(project, requirement.getSceneKey()).artifactKeys();
+        SceneView scene = sceneConfigService.requireEnabled(project, requirement.getSceneKey());
+        return artifactKeysFor(requirement, scene);
+    }
+
+    private static List<String> artifactKeysFor(Requirement requirement, SceneView scene) {
+        if (requirement != null && notBlank(requirement.getArtifactKeys())) {
+            return SceneConfigService.readKeys(requirement.getArtifactKeys(), requirement.getSceneKey());
+        }
+        return scene == null || scene.artifactKeys() == null
+                ? SceneCatalog.defaultKeys(requirement == null ? SceneCatalog.FEATURE : requirement.getSceneKey())
+                : scene.artifactKeys();
+    }
+
+    private static SceneView withArtifactKeys(SceneView scene, List<String> keys) {
+        if (scene == null) {
+            return null;
+        }
+        return new SceneView(
+                scene.id(),
+                scene.projectId(),
+                scene.sceneKey(),
+                scene.name(),
+                scene.enabled(),
+                scene.defaultRepositoryId(),
+                scene.defaultRepositoryName(),
+                scene.defaultRepositoryDirectory(),
+                scene.branchNameRule(),
+                scene.branchNamePreview(),
+                scene.releaseTargetBranch(),
+                scene.defaultAgentProfileId(),
+                scene.defaultModelProviderId(),
+                scene.defaultModelId(),
+                keys,
+                scene.sortNo());
+    }
+
+
+    private boolean shouldAttachWorkbench(Requirement requirement, String key, String body) {
+        if (SceneCatalog.PROTOTYPE.equals(key)) {
+            return true;
+        }
+        if (!SceneCatalog.VISUAL_DESIGN.equals(key)) {
+            return false;
+        }
+        String ct = resolveDisplayContentType(requirement, key, body);
+        return ct != null && ct.toLowerCase().contains("html");
+    }
+
+    private static String contentTypeForPersist(String key, String body, RequirementArtifact existing) {
+        if (SceneCatalog.VISUAL_DESIGN.equals(key)) {
+            if (SceneCatalog.looksLikeHtml(body)) {
+                return "text/html";
+            }
+            if (SceneCatalog.looksLikeMarkdownVisual(body)) {
+                return "text/markdown";
+            }
+            if (existing != null && notBlank(existing.getContentType())) {
+                return existing.getContentType();
+            }
+            // New visual designs default to high-fidelity HTML.
+            return "text/html";
+        }
+        if (SceneCatalog.isHtmlKey(key)) {
+            return "text/html";
+        }
+        return "text/markdown";
+    }
+
+    private String resolveDisplayContentType(Requirement requirement, String key, String body) {
+        if (SceneCatalog.isVersionedKey(key)) {
+            RequirementArtifact current = currentArtifact(requirement.getId(), key);
+            if (current != null && notBlank(current.getContentType())) {
+                return current.getContentType();
+            }
+        }
+        if (SceneCatalog.VISUAL_DESIGN.equals(key)) {
+            if (SceneCatalog.looksLikeMarkdownVisual(body)) {
+                return "text/markdown";
+            }
+            return "text/html";
+        }
+        if (SceneCatalog.isHtmlKey(key)) {
+            return "text/html";
+        }
+        return "text/markdown";
     }
 
     private void persistVersion(
@@ -2650,7 +2760,9 @@ public class ArtifactFlowService {
                 html,
                 versions,
                 messages,
-                SceneCatalog.PROTOTYPE.equals(key) ? PrototypeHtml.listPages(html) : List.of());
+                (SceneCatalog.isHtmlKey(key) || SceneCatalog.looksLikeHtml(html))
+                        ? PrototypeHtml.listPages(html)
+                        : List.of());
     }
 
     private static String confirmLabelFor(String key, List<String> keys, ArtifactGenerationJob failedJob) {
@@ -2707,45 +2819,100 @@ public class ArtifactFlowService {
 
     static String fallbackVisualDesign(
             Requirement requirement, String prototypeHtml, List<com.forgepilot.system.service.GuidanceService.EffectiveItem> conventions, String failureReason) {
-        StringBuilder out = new StringBuilder();
-        out.append("# ").append(requirement.getTitle()).append(" 设计稿\n\n");
-        if (notBlank(failureReason)) {
-            out.append("> 这是本地整理的设计稿草稿，因为模型未能生成：")
-                    .append(failureReason.trim())
-                    .append("。请审阅、补全后确认，或按意见重新生成。\n\n");
-        } else {
-            out.append("> 这是本地整理的设计稿草稿，请审阅后确认。\n\n");
-        }
-        out.append("## 设计目标\n\n");
-        out.append("把「").append(requirement.getTitle()).append("」做成可直接对照实现的视觉与交互说明，并与已确认原型保持一致。\n\n");
-        out.append("## 页面结构\n\n");
-        if (notBlank(prototypeHtml)) {
-            out.append("以下页面来自已确认的原型：\n\n");
-            for (var page : PrototypeHtml.listPages(prototypeHtml)) {
-                out.append("- ").append(page.label()).append("（#").append(page.id()).append("）\n");
+        if (SceneCatalog.looksLikeHtml(prototypeHtml)) {
+            String banner = notBlank(failureReason)
+                    ? "<!-- 本地整理的高保真设计稿草稿：模型未能生成（" + failureReason.trim() + "）。已在已确认原型上加一层视觉状态示意。 -->\n"
+                    : "<!-- 本地整理的高保真设计稿草稿：在已确认原型上补充组件状态示意。 -->\n";
+            String polish = """
+                    <style data-fp-visual-polish>
+                    :root { color-scheme: light; }
+                    body { background:#F5F5F7 !important; color:#1D1D1F; font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif; }
+                    button, .btn, [role=button] { border-radius:10px; transition:background .15s ease, box-shadow .15s ease, opacity .15s ease; }
+                    button:hover, .btn:hover, [role=button]:hover { filter:brightness(1.03); box-shadow:0 1px 2px rgba(0,0,0,.06); }
+                    button:disabled, .btn:disabled, [disabled] { opacity:.45; cursor:not-allowed; box-shadow:none; }
+                    input, select, textarea { border:1px solid #D2D2D7; border-radius:10px; background:#FAFAFC; }
+                    input:focus, select:focus, textarea:focus { outline:2px solid rgba(0,122,255,.35); border-color:#007AFF; }
+                    .fp-state-demo { margin:12px; padding:12px 14px; border:1px solid #D2D2D7; border-radius:12px; background:#FFFFFF; }
+                    .fp-state-demo h3 { margin:0 0 8px; font-size:14px; color:#6E6E73; font-weight:600; }
+                    .fp-state-row { display:flex; flex-wrap:wrap; gap:8px; align-items:center; }
+                    .fp-chip { display:inline-flex; align-items:center; height:28px; padding:0 10px; border-radius:999px; font-size:12px; }
+                    .fp-chip.is-default { background:#F5F5F7; color:#1D1D1F; }
+                    .fp-chip.is-hover { background:#0A84FF; color:#fff; }
+                    .fp-chip.is-disabled { background:#E5E5EA; color:#8E8E93; }
+                    .fp-chip.is-empty { background:#FFF; border:1px dashed #D2D2D7; color:#6E6E73; }
+                    .fp-chip.is-success { background:#E8F8EF; color:#1B7F4A; }
+                    .fp-chip.is-error { background:#FDECEC; color:#C0392B; }
+                    a, .link { color:#0071E3; }
+                    a:hover, .link:hover { color:#0A84FF; }
+                    </style>
+                    <section class="fp-state-demo" id="fp-visual-states" data-page="组件状态">
+                      <h3>组件状态示意（设计稿）</h3>
+                      <div class="fp-state-row">
+                        <span class="fp-chip is-default">默认</span>
+                        <span class="fp-chip is-hover">悬停</span>
+                        <span class="fp-chip is-disabled">禁用</span>
+                        <span class="fp-chip is-empty">空态</span>
+                        <span class="fp-chip is-success">成功</span>
+                        <span class="fp-chip is-error">错误</span>
+                      </div>
+                    </section>
+                    """;
+            String html = prototypeHtml;
+            if (html.toLowerCase().contains("</body>")) {
+                int idx = html.toLowerCase().lastIndexOf("</body>");
+                html = html.substring(0, idx) + polish + html.substring(idx);
+            } else {
+                html = html + polish;
             }
-            out.append("\n");
-        } else {
-            out.append("- 主页面应区分默认态、输入中和结果展示。\n\n");
+            if (html.toLowerCase().contains("<head>")) {
+                int idx = html.toLowerCase().indexOf("<head>") + 6;
+                html = html.substring(0, idx) + "\n" + banner + html.substring(idx);
+            } else {
+                html = banner + html;
+            }
+            return html;
         }
-        out.append("## 视觉规范\n\n");
-        out.append("- 页面背景 #F5F5F7，卡片与输入表面 #FFFFFF / #FAFAFC，分割线 #D2D2D7。\n");
-        out.append("- 主文字 #1D1D1F，次要文字 #6E6E73。\n");
-        out.append("- 主色 #007AFF，链接 #0071E3，悬停 #0A84FF。蓝色只做强调，不要铺满整页。\n");
-        out.append("- 圆角 8–12px，主按钮高度 36px，可键盘完成关键操作。\n\n");
-        out.append("## 组件与状态\n\n");
-        out.append("- 主键按钮、输入框、结果表格要有默认、悬停、禁用和错误提示状态。\n");
-        out.append("- 优先使用素材库中的品牌色、标识和组件样式，不要另起一套视觉。\n\n");
-        out.append("## 与已确认原型的对应关系\n\n");
-        if (notBlank(prototypeHtml)) {
-            out.append("设计稿应保持原型中的页面分区、主操作和结果展示，仅提高保真度，不擅自改掉已确认的交互。\n\n");
-        } else {
-            out.append("尚未读到已确认原型，请对照后续原型补全对应关系。\n\n");
-        }
-        out.append("## 规范与约束\n\n");
-        out.append(formatConventions(conventions));
-        out.append("- 使用简体中文，不要编造仓库名或分支名。\n");
-        return out.toString();
+        String title = requirement.getTitle() == null ? "设计稿" : requirement.getTitle();
+        String reason = notBlank(failureReason) ? failureReason.trim() : "模型未能生成高保真设计稿";
+        return """
+                <!DOCTYPE html>
+                <html lang="zh-CN">
+                <head>
+                  <meta charset="UTF-8" />
+                  <meta name="viewport" content="width=device-width, initial-scale=1" />
+                  <title>%s 设计稿</title>
+                  <style>
+                    :root { color-scheme: light; }
+                    body { margin:0; font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif; background:#F5F5F7; color:#1D1D1F; }
+                    .wrap { max-width:960px; margin:0 auto; padding:24px; }
+                    .card { background:#FFFFFF; border:1px solid #D2D2D7; border-radius:16px; padding:20px; box-shadow:0 1px 2px rgba(0,0,0,.04); }
+                    h1 { margin:0 0 8px; font-size:24px; }
+                    p { color:#6E6E73; line-height:1.6; }
+                    .row { display:flex; flex-wrap:wrap; gap:10px; margin-top:16px; }
+                    button { height:36px; padding:0 14px; border:0; border-radius:10px; background:#007AFF; color:#fff; font-weight:600; cursor:pointer; }
+                    button:hover { background:#0A84FF; }
+                    button:disabled { opacity:.45; cursor:not-allowed; }
+                    .ghost { background:#F5F5F7; color:#1D1D1F; }
+                    .ghost:hover { background:#EBEBF0; }
+                    .note { margin-top:14px; padding:10px 12px; border-radius:10px; background:#FAFAFC; border:1px dashed #D2D2D7; color:#6E6E73; font-size:13px; }
+                  </style>
+                </head>
+                <body>
+                  <div class="wrap" id="main" data-page="设计稿">
+                    <div class="card">
+                      <h1>%s</h1>
+                      <p>这是本地整理的高保真设计稿草稿（%s）。确认前请继续按意见更新，或待模型恢复后重新生成。</p>
+                      <div class="row">
+                        <button type="button">主操作</button>
+                        <button type="button" class="ghost">次要操作</button>
+                        <button type="button" disabled>禁用</button>
+                      </div>
+                      <div class="note">空态 / 成功 / 错误等状态应在真实页面控件上体现；本页用于保证设计稿始终可预览。</div>
+                    </div>
+                  </div>
+                </body>
+                </html>
+                """.formatted(title, title, reason);
     }
 
     private static String truncate(String value, int max) {

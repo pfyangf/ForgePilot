@@ -19,6 +19,9 @@ describe('help copy', () => {
     expect(HELP.stageActions).toContain('只按当前环节')
     expect(HELP.closeRequirement).toContain('未发布的需求可以关闭')
     expect(HELP.reopenRequirement).toContain('不会自动开工')
+    expect(HELP.involvesUi).toContain('原型图')
+    expect(HELP.involvesUi).toContain('设计文档')
+    expect(HELP.visualDesignActions).toContain('高保真')
     for (const text of Object.values(HELP)) {
       expect(text).not.toMatch(/[あ-んア-ン]/)
     }

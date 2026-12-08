@@ -1,5 +1,5 @@
 <template>
-  <div v-if="board" class="fp-artifact-page" :class="{ 'is-prototype': isPrototype }" v-loading="loading">
+  <div v-if="board" class="fp-artifact-page" :class="{ 'is-prototype': isHtmlWorkbench }" v-loading="loading">
     <div class="fp-artifact-chrome">
     <div class="fp-crumb">
       <button type="button" @click="router.push('/')">返回</button>
@@ -115,12 +115,13 @@
         <span class="fp-bind-chip">发布到 {{ board.scene.releaseTargetBranch }}</span>
       </div>
 
-      <div class="fp-artifact-layout" :class="{ 'is-stacked': isPrototype || isCoding || isTest || isRelease }">
+      <div class="fp-artifact-layout" :class="{ 'is-stacked': isHtmlWorkbench || isCoding || isTest || isRelease }">
       <div class="fp-artifact-main">
       <PrototypeWorkbench
-        v-if="isPrototype && focused"
+        v-if="isHtmlWorkbench && focused"
         :requirement-id="id"
         :project-id="projectId"
+        :artifact-key="focused!.key"
         :item="focused!"
         :generation="board.generation"
         @updated="onWorkbenchUpdated"
@@ -196,7 +197,7 @@
       </div>
     </el-card>
 
-    <div v-if="showActionBar && !isPrototype" class="fp-artifact-bar">
+    <div v-if="showActionBar" class="fp-artifact-bar">
       <el-button v-if="focused?.editable" :type="editing ? 'success' : 'default'" :disabled="actionLocked" :loading="saving" @click="toggleEdit">
         {{ editing ? '完成编辑' : '直接编辑' }}
       </el-button>
@@ -402,7 +403,24 @@ const isCoding = computed(() => focused.value?.key === 'CODING_PR' || focused.va
 const isTest = computed(() => focused.value?.key === 'TEST' || focused.value?.key === 'REGRESSION')
 const isRelease = computed(() => focused.value?.key === 'RELEASE')
 const isPrototype = computed(() => focused.value?.key === 'PROTOTYPE')
-const showActionBar = computed(() => Boolean(focused.value && (focused.value.confirmable || focused.value.editable)))
+const isHtmlWorkbench = computed(() => {
+  const item = focused.value
+  if (!item) return false
+  if (item.key === 'PROTOTYPE') return true
+  if (item.key !== 'VISUAL_DESIGN') return false
+  const ct = (item.contentType || '').toLowerCase()
+  if (ct.includes('markdown')) return false
+  if (ct.includes('html')) return true
+  const body = (item.body || '').trimStart().toLowerCase()
+  return (
+    body.startsWith('<!doctype html') ||
+    body.startsWith('<html') ||
+    (body.includes('<body') && body.includes('</body>'))
+  )
+})
+const showActionBar = computed(() =>
+  Boolean(focused.value && (focused.value.confirmable || focused.value.editable) && !isHtmlWorkbench.value),
+)
 const isGenerating = computed(
   () => board.value?.generation?.status === 'PENDING' || board.value?.generation?.status === 'RUNNING',
 )

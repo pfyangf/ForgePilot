@@ -16,6 +16,9 @@ import com.forgepilot.project.domain.AnalysisDraft;
 import com.forgepilot.project.domain.Project;
 import com.forgepilot.project.domain.Requirement;
 import com.forgepilot.project.lifecycle.RequirementLifecycleService;
+import com.forgepilot.project.artifact.SceneCatalog;
+import com.forgepilot.project.artifact.SceneConfigService;
+import com.forgepilot.project.artifact.SceneConfigService.SceneView;
 import com.forgepilot.project.lifecycle.RequirementLifecycleService.GateView;
 import com.forgepilot.project.lifecycle.RequirementLifecycleService.LifecycleBundle;
 import com.forgepilot.project.persistence.AnalysisDraftMapper;
@@ -46,6 +49,7 @@ class RequirementServiceTest {
     private final ActivityLogRecorder activityLogRecorder = mock(ActivityLogRecorder.class);
     private final TaskService taskService = mock(TaskService.class);
     private final RequirementLifecycleService lifecycleService = mock(RequirementLifecycleService.class);
+    private final SceneConfigService sceneConfigService = mock(SceneConfigService.class);
     private RequirementService service;
 
     @BeforeEach
@@ -58,7 +62,9 @@ class RequirementServiceTest {
                 access,
                 activityLogRecorder,
                 taskService,
-                lifecycleService);
+                lifecycleService,
+                sceneConfigService);
+        when(sceneConfigService.requireEnabled(any(), any())).thenReturn(featureScene());
         when(projectMemberMapper.findProjectIdsByUserId(USER)).thenReturn(List.of(PROJECT));
         when(projectMapper.selectById(PROJECT)).thenReturn(project());
         when(requirementMapper.selectCount(any(LambdaQueryWrapper.class))).thenReturn(0L);
@@ -146,9 +152,45 @@ class RequirementServiceTest {
         return requirement;
     }
 
+
+    private static SceneView featureScene() {
+        return new SceneView(
+                "s1",
+                PROJECT,
+                "FEATURE",
+                "新功能",
+                true,
+                null,
+                null,
+                null,
+                SceneCatalog.DEFAULT_BRANCH_RULE,
+                "fp/REQ-DEMO-1",
+                "main",
+                null,
+                null,
+                null,
+                SceneCatalog.FEATURE_KEYS,
+                0);
+    }
+
     private static LifecycleBundle emptyBundle() {
         GateView gates = new GateView(
                 false, false, false, false, false, false, false, List.of(), 1, "需求分析", null, null);
         return new LifecycleBundle(List.of(), List.of(), List.of(), List.of(), List.of(), gates);
+    }
+
+    @Test
+    void createFeatureWithoutUiSnapshotsKeysWithoutPrototypeAndVisual() {
+        AuthUser user = user();
+        ArgumentCaptor<Requirement> captor = ArgumentCaptor.forClass(Requirement.class);
+        service.create(
+                user,
+                PROJECT,
+                new CreateRequirementRequest("批处理", "纯后端", null, null, null, "MEDIUM", null, "FEATURE", false));
+        verify(requirementMapper).insert(captor.capture());
+        String keysJson = captor.getValue().getArtifactKeys();
+        assertThat(keysJson).doesNotContain("PROTOTYPE");
+        assertThat(keysJson).doesNotContain("VISUAL_DESIGN");
+        assertThat(keysJson).contains("DESIGN");
     }
 }

@@ -49,4 +49,32 @@ class SceneCatalogTest {
                         "FEATURE", "设计中", false, false, false, java.util.Set.of("PROTOTYPE"), true, false))
                 .isEqualTo("VISUAL_DESIGN");
     }
+
+    @Test
+    void isHtmlKeyIncludesVisualDesign() {
+        assertThat(SceneCatalog.isHtmlKey("PROTOTYPE")).isTrue();
+        assertThat(SceneCatalog.isHtmlKey("VISUAL_DESIGN")).isTrue();
+        assertThat(SceneCatalog.isHtmlKey("DESIGN")).isFalse();
+    }
+
+    @Test
+    void snapshotKeysDropsOptionalUiWhenInvolvesUiFalse() {
+        assertThat(SceneCatalog.featureKeys(false))
+                .containsExactly("REQUIREMENT", "DESIGN", "CODING_PR", "TEST", "ACCEPTANCE", "RELEASE")
+                .doesNotContain("PROTOTYPE", "VISUAL_DESIGN");
+        assertThat(SceneCatalog.snapshotKeys("FEATURE", SceneCatalog.FEATURE_KEYS, false))
+                .doesNotContain("PROTOTYPE", "VISUAL_DESIGN")
+                .contains("DESIGN");
+        assertThat(SceneCatalog.snapshotKeys("FEATURE", SceneCatalog.FEATURE_KEYS, true))
+                .contains("PROTOTYPE", "VISUAL_DESIGN");
+        assertThat(SceneCatalog.snapshotKeys("BUGFIX", SceneCatalog.BUGFIX_KEYS, false))
+                .isEqualTo(SceneCatalog.BUGFIX_KEYS);
+    }
+
+    @Test
+    void looksLikeHtmlDetectsDocuments() {
+        assertThat(SceneCatalog.looksLikeHtml("<!DOCTYPE html><html></html>")).isTrue();
+        assertThat(SceneCatalog.looksLikeHtml("# 设计稿\n视觉")).isFalse();
+        assertThat(SceneCatalog.looksLikeMarkdownVisual("# 设计稿\n视觉")).isTrue();
+    }
 }

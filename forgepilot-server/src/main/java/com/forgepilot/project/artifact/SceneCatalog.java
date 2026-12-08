@@ -206,7 +206,47 @@ public final class SceneCatalog {
     }
 
     public static boolean isHtmlKey(String key) {
-        return PROTOTYPE.equals(key);
+        return PROTOTYPE.equals(key) || VISUAL_DESIGN.equals(key);
+    }
+
+    /** FEATURE keys with optional UI steps included or removed. */
+    public static List<String> featureKeys(boolean involvesUi) {
+        if (involvesUi) {
+            return FEATURE_KEYS;
+        }
+        return FEATURE_KEYS.stream().filter(key -> !FEATURE_OPTIONAL_KEYS.contains(key)).toList();
+    }
+
+    /**
+     * From a scene key list, drop optional UI artifacts when involvesUi is false (FEATURE only).
+     * When involvesUi is true/null, keep the scene list as-is (may already omit optionals).
+     */
+    public static List<String> snapshotKeys(String sceneKey, List<String> sceneKeys, Boolean involvesUi) {
+        String scene = normalizeScene(sceneKey);
+        List<String> base = sceneKeys == null || sceneKeys.isEmpty() ? defaultKeys(scene) : List.copyOf(sceneKeys);
+        if (!FEATURE.equals(scene) || involvesUi == null || involvesUi) {
+            return base;
+        }
+        return base.stream().filter(key -> !FEATURE_OPTIONAL_KEYS.contains(key)).toList();
+    }
+
+    public static boolean looksLikeHtml(String body) {
+        if (body == null || body.isBlank()) {
+            return false;
+        }
+        String trimmed = body.stripLeading().toLowerCase();
+        return trimmed.startsWith("<!doctype html")
+                || trimmed.startsWith("<html")
+                || (trimmed.contains("<html") && trimmed.contains("</html>"))
+                || (trimmed.contains("<body") && trimmed.contains("</body>"));
+    }
+
+    public static boolean looksLikeMarkdownVisual(String body) {
+        if (body == null || body.isBlank() || looksLikeHtml(body)) {
+            return false;
+        }
+        String trimmed = body.stripLeading();
+        return trimmed.startsWith("#") || trimmed.contains("## ");
     }
 
     public static boolean isVersionedKey(String key) {
