@@ -5,4 +5,4 @@ import jakarta.validation.constraints.Size;
 
 public record ReviseArtifactRequest(
         @NotBlank @Size(max = 8000) String instruction,
-        @Size(max = 20000) String body) {}
+        @Size(max = 500000, message = "内容过长，最多 {max} 个字符") String body) {}
